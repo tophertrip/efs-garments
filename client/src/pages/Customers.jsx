@@ -15,18 +15,21 @@ const sourceBadge = {
 };
 const badgeClass = (s) => sourceBadge[s] || 'bg-gray-100 text-gray-600';
 
-const DEFAULT_TYPES = ['Company', 'MCGI Committees', 'Company Brethren'];
+const DEFAULT_TYPES = ['Company Non-Brethren', 'Company Brethren', 'Non-Brethren Projects', 'Brethren Projects', 'MCGI Committees'];
 const typeBadge = {
-  'Company': 'bg-indigo-100 text-indigo-700',
-  'MCGI Committees': 'bg-amber-100 text-amber-700',
+  'Company Non-Brethren': 'bg-indigo-100 text-indigo-700',
   'Company Brethren': 'bg-teal-100 text-teal-700',
+  'Non-Brethren Projects': 'bg-sky-100 text-sky-700',
+  'Brethren Projects': 'bg-emerald-100 text-emerald-700',
+  'MCGI Committees': 'bg-amber-100 text-amber-700',
 };
 const typeBadgeClass = (t) => typeBadge[t] || 'bg-gray-100 text-gray-600';
 
 // Philippine regions in natural order (text sort would put "Region 10" before "Region 2").
 const REGION_ORDER = [
   'Region 1', 'Region 2', 'Region 3', 'Region 4', 'Region 5', 'Region 6',
-  'Region 7', 'Region 8', 'Region 9', 'Region 10', 'Region 11', 'Region 12', 'NCR',
+  'Region 7', 'Region 8', 'Region 9', 'Region 10', 'Region 11', 'Region 12',
+  'NCR District 1', 'NCR District 2', 'NCR District 3', 'NCR District 4', 'NCR District 5', 'NCR District 6',
 ];
 const regionRank = (r) => { const i = REGION_ORDER.indexOf(r); return i === -1 ? 999 : i; };
 const orderRegions = (list) => [...new Set(list)].sort((a, b) => regionRank(a) - regionRank(b) || a.localeCompare(b));
@@ -39,7 +42,7 @@ function CustomerModal({ customer, sources, types, areas, onAreaAdded, onClose, 
     contact: customer?.contact || '',
     messenger_name: customer?.messenger_name || '',
     source: customer?.source || 'facebook',
-    type: customer?.type || 'Company',
+    type: customer?.type || '',
     region: customer?.region || '',
     province: customer?.province || '',
   }));
@@ -134,6 +137,7 @@ function CustomerModal({ customer, sources, types, areas, onAreaAdded, onClose, 
           {!creatingType ? (
             <div className="flex gap-2">
               <Select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })}>
+                <option value="">— Select —</option>
                 {typeOptions.map((t) => <option key={t} value={t}>{t}</option>)}
               </Select>
               <Button type="button" variant="outline" onClick={() => setCreatingType(true)} className="whitespace-nowrap">+ New</Button>

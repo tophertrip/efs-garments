@@ -626,7 +626,7 @@ app.post('/api/customers', auth, wrap(async (req, res) => {
     INSERT INTO customers (company, name, contact, messenger_name, source, region, province, type)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     RETURNING *
-  `, [company || null, name, contact || null, messenger_name || null, source || 'facebook', region || null, province || null, type || 'Company']);
+  `, [company || null, name, contact || null, messenger_name || null, source || 'facebook', region || null, province || null, type || null]);
   res.status(201).json(inserted.rows[0]);
 }));
 
@@ -730,7 +730,7 @@ app.delete('/api/customer-sources', auth, admin, wrap(async (req, res) => {
 
 // Customer types / segments — managed list (Company, MCGI Committees, Company
 // Brethren, …). Stored case-sensitively so acronyms like "MCGI" keep their case.
-const DEFAULT_TYPES = ['Company', 'MCGI Committees', 'Company Brethren'];
+const DEFAULT_TYPES = ['Company Non-Brethren', 'Company Brethren', 'Non-Brethren Projects', 'Brethren Projects', 'MCGI Committees'];
 async function listCustomerTypes() {
   const row = await get("SELECT value FROM app_settings WHERE key='customer_types'");
   let base = null;
