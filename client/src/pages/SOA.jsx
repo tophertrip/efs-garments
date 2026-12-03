@@ -40,7 +40,7 @@ export default function SOA() {
             <div className="h-12 w-12 rounded-xl bg-navy text-gold font-extrabold flex items-center justify-center text-lg">EFS</div>
             <div>
               <div className="text-xl font-extrabold text-navy leading-tight">EFS Garments</div>
-              <div className="text-gray-500 text-xs">Garments Manufacturing · Production Tracker</div>
+              <div className="text-gray-500 text-xs">Garments Manufacturing</div>
             </div>
           </div>
           <div className="text-right">
