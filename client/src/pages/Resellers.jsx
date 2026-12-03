@@ -222,9 +222,6 @@ function OrderModal({ order, resellers, defaultResellerId, onClose, onSaved }) {
             <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide">Items</div>
             <Button type="button" variant="outline" className="py-1 px-2 text-xs" onClick={addItem}>+ Add item</Button>
           </div>
-          <datalist id="reseller-products">
-            {productOptions.map((o) => <option key={o.label} value={o.label}>{o.price != null ? peso(o.price) : ''}</option>)}
-          </datalist>
           {loadingItems ? <Spinner /> : (
             <div className="space-y-2">
               <div className="hidden sm:grid grid-cols-12 gap-2 text-[11px] uppercase tracking-wide text-gray-400 px-1">
@@ -234,21 +231,33 @@ function OrderModal({ order, resellers, defaultResellerId, onClose, onSaved }) {
                 <div className="col-span-2 text-right">Disc ₱</div>
                 <div className="col-span-1 text-right">Total</div>
               </div>
-              {items.map((it, i) => (
-                <div key={i} className="grid grid-cols-12 gap-2 items-center">
-                  <Input list="reseller-products" className="col-span-12 sm:col-span-5" placeholder="Pick a product or type…" value={it.description} onChange={(e) => pickProduct(i, e.target.value)} />
-                  <Input className="col-span-3 sm:col-span-2 !text-right" type="number" min="0" placeholder="Qty" value={it.quantity} onChange={(e) => setItem(i, 'quantity', e.target.value)} />
-                  <Input className="col-span-3 sm:col-span-2 !text-right" type="number" min="0" step="0.01" placeholder="Unit" value={it.unit_price} onChange={(e) => setItem(i, 'unit_price', e.target.value)} />
-                  <Input className="col-span-3 sm:col-span-2 !text-right" type="number" min="0" step="0.01" placeholder="Disc" value={it.discount} onChange={(e) => setItem(i, 'discount', e.target.value)} />
-                  <div className="col-span-2 sm:col-span-1 text-right text-sm font-semibold text-navy whitespace-nowrap">{peso(lineTotal(it))}</div>
-                  <button type="button" onClick={() => removeItem(i)} title="Remove item"
-                    className="col-span-1 sm:hidden text-red-500 text-right">✕</button>
-                  {items.length > 1 && (
-                    <button type="button" onClick={() => removeItem(i)} title="Remove item"
-                      className="hidden sm:block col-span-12 text-right text-[11px] text-red-400 hover:text-red-600 -mt-1">remove</button>
-                  )}
-                </div>
-              ))}
+              {items.map((it, i) => {
+                const isCustom = priceByName[it.description] == null; // not a catalog product → custom
+                return (
+                  <div key={i} className="border border-gray-100 rounded-lg p-2">
+                    <div className="grid grid-cols-12 gap-2 items-center">
+                      <Select className="col-span-12 sm:col-span-5"
+                        value={isCustom ? '__custom__' : it.description}
+                        onChange={(e) => { const v = e.target.value; if (v === '__custom__') setItem(i, 'description', isCustom ? it.description : ''); else pickProduct(i, v); }}>
+                        <option value="__custom__">✏️ Custom item…</option>
+                        {productOptions.map((o) => <option key={o.label} value={o.label}>{o.label}{o.price != null ? ` · ${peso(o.price)}` : ''}</option>)}
+                      </Select>
+                      <Input className="col-span-3 sm:col-span-2 !text-right" type="number" min="0" placeholder="Qty" value={it.quantity} onChange={(e) => setItem(i, 'quantity', e.target.value)} />
+                      <Input className="col-span-3 sm:col-span-2 !text-right" type="number" min="0" step="0.01" placeholder="Unit" value={it.unit_price} onChange={(e) => setItem(i, 'unit_price', e.target.value)} />
+                      <Input className="col-span-3 sm:col-span-2 !text-right" type="number" min="0" step="0.01" placeholder="Disc" value={it.discount} onChange={(e) => setItem(i, 'discount', e.target.value)} />
+                      <div className="col-span-2 sm:col-span-1 text-right text-sm font-semibold text-navy whitespace-nowrap">{peso(lineTotal(it))}</div>
+                    </div>
+                    {isCustom && (
+                      <Input className="mt-2" placeholder="Custom item description" value={it.description} onChange={(e) => setItem(i, 'description', e.target.value)} />
+                    )}
+                    {items.length > 1 && (
+                      <div className="text-right mt-1">
+                        <button type="button" onClick={() => removeItem(i)} className="text-[11px] text-red-400 hover:text-red-600">✕ remove item</button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
