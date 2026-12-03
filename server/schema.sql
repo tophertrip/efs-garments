@@ -363,3 +363,43 @@ INSERT INTO ph_areas (region, province, district) VALUES
   ('NCR District 6', 'Mandaluyong City', NULL),
   ('NCR District 6', 'Quezon City', NULL)
 ON CONFLICT (region, province) DO NOTHING;
+
+-- ---------------------------------------------------------------------------
+-- RESELLERS — directory, their standalone orders, and payments against orders.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS resellers (
+  id SERIAL PRIMARY KEY,
+  name TEXT NOT NULL,
+  company TEXT,
+  contact TEXT,
+  messenger_name TEXT,
+  region TEXT,
+  province TEXT,
+  commission_rate NUMERIC(5,2) DEFAULT 0,
+  status TEXT DEFAULT 'active',
+  notes TEXT,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS reseller_orders (
+  id SERIAL PRIMARY KEY,
+  reseller_id INTEGER REFERENCES resellers(id) ON DELETE CASCADE,
+  order_date DATE,
+  description TEXT,
+  quantity INTEGER DEFAULT 0,
+  total_amount NUMERIC(12,2) DEFAULT 0,
+  status TEXT DEFAULT 'pending',
+  notes TEXT,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS reseller_payments (
+  id SERIAL PRIMARY KEY,
+  order_id INTEGER REFERENCES reseller_orders(id) ON DELETE CASCADE,
+  amount NUMERIC(12,2) NOT NULL,
+  method TEXT DEFAULT 'cash',
+  reference TEXT,
+  paid_on DATE,
+  recorded_by INTEGER REFERENCES users(id),
+  created_at TIMESTAMPTZ DEFAULT now()
+);

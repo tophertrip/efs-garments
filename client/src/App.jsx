@@ -18,6 +18,7 @@ import Payments from './pages/Payments';
 import Finance from './pages/Finance';
 import Inventory from './pages/Inventory';
 import Store from './pages/Store';
+import Resellers from './pages/Resellers';
 
 function Protected({ children, adminOnly, tab }) {
   const { user, isAdmin } = useAuth();
@@ -53,6 +54,7 @@ export default function App() {
       <Route path="/finance" element={<Protected tab="finance"><Finance /></Protected>} />
       <Route path="/inventory" element={<Protected tab="inventory"><Inventory /></Protected>} />
       <Route path="/store" element={<Protected tab="store"><Store /></Protected>} />
+      <Route path="/resellers" element={<Protected tab="resellers"><Resellers /></Protected>} />
       <Route path="/tasks" element={<Protected tab="tasks"><Tasks /></Protected>} />
       <Route path="/users" element={<Protected adminOnly><UserManagement /></Protected>} />
       <Route path="*" element={<Navigate to="/" replace />} />

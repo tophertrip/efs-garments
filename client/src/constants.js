@@ -38,6 +38,7 @@ export const TABS = [
   { key: 'finance',   label: 'Finance',   icon: '💵', to: '/finance' },
   { key: 'inventory', label: 'Inventory', icon: '📦', to: '/inventory' },
   { key: 'store',     label: 'Point of Sale', icon: '🛒', to: '/store' },
+  { key: 'resellers', label: 'Resellers', icon: '🤝', to: '/resellers' },
   { key: 'tasks',     label: 'Tasks',     icon: '🔔', to: '/tasks' },
 ];
 

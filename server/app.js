@@ -788,6 +788,207 @@ app.delete('/api/customer-types', auth, admin, wrap(async (req, res) => {
 }));
 
 // ---------------------------------------------------------------------------
+// RESELLERS — directory, standalone orders, payments, and a dashboard summary.
+// ---------------------------------------------------------------------------
+const RESELLER_ORDER_STATUSES = ['pending', 'fulfilled', 'cancelled'];
+
+// Directory list — each reseller with order/sales/paid/balance roll-ups.
+app.get('/api/resellers', auth, wrap(async (req, res) => {
+  const rows = await query(`
+    SELECT r.*,
+           COUNT(o.id)::int AS order_count,
+           COALESCE(SUM(o.total_amount), 0)::float AS total_sales,
+           COALESCE((SELECT SUM(p.amount) FROM reseller_payments p
+                     JOIN reseller_orders o2 ON o2.id = p.order_id
+                     WHERE o2.reseller_id = r.id AND o2.status <> 'cancelled'), 0)::float AS total_paid
+    FROM resellers r
+    LEFT JOIN reseller_orders o ON o.reseller_id = r.id AND o.status <> 'cancelled'
+    GROUP BY r.id
+    ORDER BY r.name ASC
+  `);
+  rows.forEach((r) => { r.balance = (r.total_sales || 0) - (r.total_paid || 0); });
+  res.json(rows);
+}));
+
+app.post('/api/resellers', auth, wrap(async (req, res) => {
+  const { name, company, contact, messenger_name, region, province, commission_rate, status, notes } = req.body;
+  if (!name || !String(name).trim()) return res.status(400).json({ error: 'Name required' });
+  const inserted = await run(`
+    INSERT INTO resellers (name, company, contact, messenger_name, region, province, commission_rate, status, notes)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *
+  `, [name.trim(), company || null, contact || null, messenger_name || null, region || null, province || null,
+      Number(commission_rate) || 0, status || 'active', notes || null]);
+  res.status(201).json(inserted.rows[0]);
+}));
+
+app.put('/api/resellers/:id', auth, wrap(async (req, res) => {
+  const existing = await get('SELECT * FROM resellers WHERE id = ?', [req.params.id]);
+  if (!existing) return res.status(404).json({ error: 'Reseller not found' });
+  const m = { ...existing };
+  for (const f of ['name', 'company', 'contact', 'messenger_name', 'region', 'province', 'commission_rate', 'status', 'notes']) {
+    if (f in req.body) m[f] = req.body[f];
+  }
+  if (!String(m.name || '').trim()) return res.status(400).json({ error: 'Name required' });
+  await run(`
+    UPDATE resellers SET name=?, company=?, contact=?, messenger_name=?, region=?, province=?, commission_rate=?, status=?, notes=? WHERE id=?
+  `, [String(m.name).trim(), m.company || null, m.contact || null, m.messenger_name || null, m.region || null,
+      m.province || null, Number(m.commission_rate) || 0, m.status || 'active', m.notes || null, req.params.id]);
+  res.json(await get('SELECT * FROM resellers WHERE id = ?', [req.params.id]));
+}));
+
+app.delete('/api/resellers/:id', auth, admin, wrap(async (req, res) => {
+  const existing = await get('SELECT id FROM resellers WHERE id = ?', [req.params.id]);
+  if (!existing) return res.status(404).json({ error: 'Reseller not found' });
+  await run('DELETE FROM resellers WHERE id = ?', [req.params.id]); // cascades to orders + payments
+  res.json({ ok: true });
+}));
+
+// Orders list (Tab 2) — reseller name + paid/balance per order. Optional filters.
+app.get('/api/reseller-orders', auth, wrap(async (req, res) => {
+  const where = [];
+  const params = [];
+  if (req.query.reseller_id) { where.push('o.reseller_id = ?'); params.push(req.query.reseller_id); }
+  if (req.query.status) { where.push('o.status = ?'); params.push(req.query.status); }
+  const whereSql = where.length ? 'WHERE ' + where.join(' AND ') : '';
+  const rows = await query(`
+    SELECT o.*, r.name AS reseller_name, r.company AS reseller_company,
+           COALESCE((SELECT SUM(p.amount) FROM reseller_payments p WHERE p.order_id = o.id), 0)::float AS total_paid
+    FROM reseller_orders o
+    JOIN resellers r ON r.id = o.reseller_id
+    ${whereSql}
+    ORDER BY o.order_date DESC NULLS LAST, o.id DESC
+  `, params);
+  rows.forEach((o) => { o.balance = (Number(o.total_amount) || 0) - (o.total_paid || 0); });
+  res.json(rows);
+}));
+
+// Single order with its payments.
+app.get('/api/reseller-orders/:id', auth, wrap(async (req, res) => {
+  const o = await get(`
+    SELECT o.*, r.name AS reseller_name, r.company AS reseller_company
+    FROM reseller_orders o JOIN resellers r ON r.id = o.reseller_id WHERE o.id = ?
+  `, [req.params.id]);
+  if (!o) return res.status(404).json({ error: 'Order not found' });
+  o.payments = await query(`
+    SELECT p.*, u.name AS recorded_by_name FROM reseller_payments p
+    LEFT JOIN users u ON u.id = p.recorded_by WHERE p.order_id = ? ORDER BY p.paid_on DESC NULLS LAST, p.id DESC
+  `, [req.params.id]);
+  o.total_paid = o.payments.reduce((a, p) => a + Number(p.amount || 0), 0);
+  o.balance = (Number(o.total_amount) || 0) - o.total_paid;
+  res.json(o);
+}));
+
+app.post('/api/reseller-orders', auth, wrap(async (req, res) => {
+  const { reseller_id, order_date, description, quantity, total_amount, status, notes } = req.body;
+  if (!reseller_id) return res.status(400).json({ error: 'Reseller is required' });
+  const inserted = await run(`
+    INSERT INTO reseller_orders (reseller_id, order_date, description, quantity, total_amount, status, notes)
+    VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *
+  `, [reseller_id, order_date || null, description || null, Number(quantity) || 0,
+      Number(total_amount) || 0, RESELLER_ORDER_STATUSES.includes(status) ? status : 'pending', notes || null]);
+  res.status(201).json(inserted.rows[0]);
+}));
+
+app.put('/api/reseller-orders/:id', auth, wrap(async (req, res) => {
+  const existing = await get('SELECT * FROM reseller_orders WHERE id = ?', [req.params.id]);
+  if (!existing) return res.status(404).json({ error: 'Order not found' });
+  const m = { ...existing };
+  for (const f of ['reseller_id', 'order_date', 'description', 'quantity', 'total_amount', 'status', 'notes']) {
+    if (f in req.body) m[f] = req.body[f];
+  }
+  await run(`
+    UPDATE reseller_orders SET reseller_id=?, order_date=?, description=?, quantity=?, total_amount=?, status=?, notes=? WHERE id=?
+  `, [m.reseller_id, m.order_date || null, m.description || null, Number(m.quantity) || 0, Number(m.total_amount) || 0,
+      RESELLER_ORDER_STATUSES.includes(m.status) ? m.status : 'pending', m.notes || null, req.params.id]);
+  res.json(await get('SELECT * FROM reseller_orders WHERE id = ?', [req.params.id]));
+}));
+
+app.delete('/api/reseller-orders/:id', auth, admin, wrap(async (req, res) => {
+  const existing = await get('SELECT id FROM reseller_orders WHERE id = ?', [req.params.id]);
+  if (!existing) return res.status(404).json({ error: 'Order not found' });
+  await run('DELETE FROM reseller_orders WHERE id = ?', [req.params.id]); // cascades to payments
+  res.json({ ok: true });
+}));
+
+// Record a payment against a reseller order.
+app.post('/api/reseller-orders/:id/payments', auth, wrap(async (req, res) => {
+  const order = await get('SELECT id FROM reseller_orders WHERE id = ?', [req.params.id]);
+  if (!order) return res.status(404).json({ error: 'Order not found' });
+  const amount = Number(req.body.amount);
+  if (!amount || amount <= 0) return res.status(400).json({ error: 'A positive amount is required' });
+  const inserted = await run(`
+    INSERT INTO reseller_payments (order_id, amount, method, reference, paid_on, recorded_by)
+    VALUES (?, ?, ?, ?, ?, ?) RETURNING *
+  `, [req.params.id, amount, req.body.method || 'cash', req.body.reference || null,
+      req.body.paid_on || null, req.user?.id || null]);
+  res.status(201).json(inserted.rows[0]);
+}));
+
+app.delete('/api/reseller-payments/:id', auth, admin, wrap(async (req, res) => {
+  await run('DELETE FROM reseller_payments WHERE id = ?', [req.params.id]);
+  res.json({ ok: true });
+}));
+
+// Dashboard summary (Tab 1).
+app.get('/api/resellers/dashboard', auth, wrap(async (req, res) => {
+  const resellerCounts = await get(`
+    SELECT COUNT(*)::int AS total,
+           COUNT(*) FILTER (WHERE status = 'active')::int AS active
+    FROM resellers
+  `);
+  const orderTotals = await get(`
+    SELECT COUNT(*)::int AS count,
+           COALESCE(SUM(total_amount),0)::float AS total_sales
+    FROM reseller_orders WHERE status <> 'cancelled'
+  `);
+  const { paid } = await get(`
+    SELECT COALESCE(SUM(p.amount),0)::float AS paid
+    FROM reseller_payments p JOIN reseller_orders o ON o.id = p.order_id
+    WHERE o.status <> 'cancelled'
+  `);
+  const topResellers = await query(`
+    SELECT r.id, r.name, r.company,
+           COUNT(DISTINCT o.id)::int AS orders,
+           COALESCE(SUM(o.total_amount),0)::float AS sales,
+           COALESCE((SELECT SUM(p.amount) FROM reseller_payments p
+                     JOIN reseller_orders o2 ON o2.id = p.order_id
+                     WHERE o2.reseller_id = r.id AND o2.status <> 'cancelled'),0)::float AS paid
+    FROM resellers r
+    LEFT JOIN reseller_orders o ON o.reseller_id = r.id AND o.status <> 'cancelled'
+    GROUP BY r.id
+    HAVING COALESCE(SUM(o.total_amount),0) > 0
+    ORDER BY sales DESC
+    LIMIT 5
+  `);
+  topResellers.forEach((r) => { r.balance = (r.sales || 0) - (r.paid || 0); });
+  const recentOrders = await query(`
+    SELECT o.id, o.order_date, o.total_amount::float AS total_amount, o.status, o.description,
+           r.name AS reseller_name,
+           COALESCE((SELECT SUM(p.amount) FROM reseller_payments p WHERE p.order_id = o.id),0)::float AS total_paid
+    FROM reseller_orders o JOIN resellers r ON r.id = o.reseller_id
+    ORDER BY o.order_date DESC NULLS LAST, o.id DESC
+    LIMIT 8
+  `);
+  recentOrders.forEach((o) => { o.balance = (Number(o.total_amount) || 0) - (o.total_paid || 0); });
+  const byStatus = await query(`
+    SELECT status, COUNT(*)::int AS count, COALESCE(SUM(total_amount),0)::float AS sales
+    FROM reseller_orders GROUP BY status
+  `);
+  res.json({
+    resellers: resellerCounts,
+    orders: {
+      count: orderTotals.count,
+      totalSales: orderTotals.total_sales,
+      totalPaid: paid,
+      outstanding: (orderTotals.total_sales || 0) - (paid || 0),
+    },
+    topResellers,
+    recentOrders,
+    byStatus,
+  });
+}));
+
+// ---------------------------------------------------------------------------
 // USERS (for assigning tasks)
 // ---------------------------------------------------------------------------
 app.get('/api/users', auth, wrap(async (req, res) => {
