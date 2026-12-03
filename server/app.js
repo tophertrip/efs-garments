@@ -626,7 +626,7 @@ app.post('/api/customers', auth, wrap(async (req, res) => {
     INSERT INTO customers (company, name, contact, messenger_name, source, region, province, type)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     RETURNING *
-  `, [company || null, name, contact || null, messenger_name || null, source || 'facebook', region || null, province || null, type || null]);
+  `, [company || null, name, contact || null, messenger_name || null, source || 'Social Media', region || null, province || null, type || null]);
   res.status(201).json(inserted.rows[0]);
 }));
 
@@ -643,7 +643,7 @@ app.put('/api/customers/:id', auth, wrap(async (req, res) => {
   }
   await run(
     'UPDATE customers SET company=?, name=?, contact=?, messenger_name=?, source=?, region=?, province=?, type=? WHERE id=?',
-    [merged.company || null, merged.name, merged.contact || null, merged.messenger_name || null, merged.source || 'facebook', merged.region || null, merged.province || null, merged.type || null, req.params.id]
+    [merged.company || null, merged.name, merged.contact || null, merged.messenger_name || null, merged.source || 'Social Media', merged.region || null, merged.province || null, merged.type || null, req.params.id]
   );
   res.json(await get('SELECT * FROM customers WHERE id = ?', [req.params.id]));
 }));
@@ -683,7 +683,7 @@ app.post('/api/areas', auth, wrap(async (req, res) => {
 }));
 
 // Customer sources — the managed "category" list for customers (add/rename/delete).
-const DEFAULT_SOURCES = ['facebook', 'instagram', 'referral'];
+const DEFAULT_SOURCES = ['Referral', 'Social Media'];
 async function listCustomerSources() {
   const row = await get("SELECT value FROM app_settings WHERE key='customer_sources'");
   let base = null;

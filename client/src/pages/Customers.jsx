@@ -5,10 +5,13 @@ import { fmtDate } from '../constants';
 import { Card, Spinner, Button, Modal, Field, Input, Select, Empty, ConfirmDialog } from '../components';
 import CategoryManager from '../CategoryManager';
 
-const DEFAULT_SOURCES = ['facebook', 'instagram', 'referral'];
+const DEFAULT_SOURCES = ['Referral', 'Social Media'];
 const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 
 const sourceBadge = {
+  Referral: 'bg-green-100 text-green-700',
+  'Social Media': 'bg-blue-100 text-blue-700',
+  // legacy values (kept so old records still show a colored badge)
   facebook: 'bg-blue-100 text-blue-700',
   instagram: 'bg-pink-100 text-pink-700',
   referral: 'bg-green-100 text-green-700',
@@ -30,7 +33,10 @@ const REGION_ORDER = [
   'Region 1', 'Region 2', 'Region 3', 'Region 4', 'Region 5', 'Region 6',
   'Region 7', 'Region 8', 'Region 9', 'Region 10', 'Region 11', 'Region 12',
   'NCR District 1', 'NCR District 2', 'NCR District 3', 'NCR District 4', 'NCR District 5', 'NCR District 6',
+  'National Level', 'Abroad',
 ];
+// Non-geographic region options always offered in addition to the PH regions.
+const EXTRA_REGIONS = ['National Level', 'Abroad'];
 const regionRank = (r) => { const i = REGION_ORDER.indexOf(r); return i === -1 ? 999 : i; };
 const orderRegions = (list) => [...new Set(list)].sort((a, b) => regionRank(a) - regionRank(b) || a.localeCompare(b));
 
@@ -61,7 +67,7 @@ function CustomerModal({ customer, sources, types, areas, onAreaAdded, onClose, 
   const typeOptions = [...new Set([...(types || DEFAULT_TYPES), form.type].filter(Boolean))];
 
   // Region → province/city options, derived from the configurable areas list.
-  const regions = orderRegions([...(areas || []).map((a) => a.region), form.region].filter(Boolean));
+  const regions = orderRegions([...(areas || []).map((a) => a.region), ...EXTRA_REGIONS, form.region].filter(Boolean));
   const provinceOptions = [
     ...new Set((areas || []).filter((a) => a.region === form.region).map((a) => a.province)
       .concat(form.province && form.region ? [form.province] : [])),
@@ -69,7 +75,7 @@ function CustomerModal({ customer, sources, types, areas, onAreaAdded, onClose, 
   const provinceLabel = form.region === 'NCR' ? 'City / Municipality' : 'Province';
 
   function addSource() {
-    const s = newSource.trim().toLowerCase();
+    const s = newSource.trim(); // keep case (e.g. "Social Media")
     if (!s) return;
     setForm({ ...form, source: s });
     setCreatingSource(false);
@@ -242,7 +248,7 @@ export default function Customers() {
 
   // Regions available to filter by — from the configured areas plus any already on customers.
   const regionOptions = useMemo(
-    () => orderRegions([...areas.map((a) => a.region), ...customers.map((c) => c.region).filter(Boolean)]),
+    () => orderRegions([...areas.map((a) => a.region), ...EXTRA_REGIONS, ...customers.map((c) => c.region).filter(Boolean)]),
     [areas, customers]
   );
 
