@@ -63,7 +63,6 @@ export default function SOA() {
             <div className="flex justify-between gap-4"><span className="text-gray-400">Job Order</span><span className="font-bold text-navy">{project.job_order_number}</span></div>
             {project.project_name && <div className="flex justify-between gap-4"><span className="text-gray-400">Project</span><span className="text-gray-700 text-right">{project.project_name}</span></div>}
             <div className="flex justify-between gap-4"><span className="text-gray-400">Order Date</span><span className="text-gray-700">{fmtDate(project.created_at)}</span></div>
-            {project.target_date && <div className="flex justify-between gap-4"><span className="text-gray-400">Target Date</span><span className="text-gray-700">{fmtDate(project.target_date)}</span></div>}
           </div>
         </div>
 
