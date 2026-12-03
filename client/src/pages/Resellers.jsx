@@ -127,8 +127,29 @@ function OrderModal({ order, resellers, defaultResellerId, onClose, onSaved }) {
   const [orderDiscount, setOrderDiscount] = useState(order?.order_discount ?? 0);
   const [items, setItems] = useState([blankItem()]);
   const [loadingItems, setLoadingItems] = useState(editing);
+  const [products, setProducts] = useState([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  // POS catalog — reseller items can pick the same products at the same price.
+  useEffect(() => { api.get('/store/products').then(setProducts).catch(() => {}); }, []);
+  const productOptions = useMemo(() => {
+    const priceOf = (prices) => { const v = Object.values(prices || {}).find((x) => x != null); return v != null ? Number(v) : null; };
+    const opts = [];
+    products.forEach((p) => {
+      const base = priceOf(p.prices);
+      if (p.variants?.length) p.variants.forEach((v) => opts.push({ label: `${p.name} — ${v.name}`, price: v.price != null ? Number(v.price) : base }));
+      else opts.push({ label: p.name, price: base });
+    });
+    return opts;
+  }, [products]);
+  const priceByName = useMemo(() => Object.fromEntries(productOptions.filter((o) => o.price != null).map((o) => [o.label, o.price])), [productOptions]);
+  // Set a row's description; if it matches a catalog product, auto-fill its price.
+  const pickProduct = (i, value) => setItems((arr) => arr.map((it, idx) => {
+    if (idx !== i) return it;
+    const price = priceByName[value];
+    return { ...it, description: value, ...(price != null ? { unit_price: price } : {}) };
+  }));
 
   // Load the full order (with items) when editing.
   useEffect(() => {
@@ -201,6 +222,9 @@ function OrderModal({ order, resellers, defaultResellerId, onClose, onSaved }) {
             <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide">Items</div>
             <Button type="button" variant="outline" className="py-1 px-2 text-xs" onClick={addItem}>+ Add item</Button>
           </div>
+          <datalist id="reseller-products">
+            {productOptions.map((o) => <option key={o.label} value={o.label}>{o.price != null ? peso(o.price) : ''}</option>)}
+          </datalist>
           {loadingItems ? <Spinner /> : (
             <div className="space-y-2">
               <div className="hidden sm:grid grid-cols-12 gap-2 text-[11px] uppercase tracking-wide text-gray-400 px-1">
@@ -212,7 +236,7 @@ function OrderModal({ order, resellers, defaultResellerId, onClose, onSaved }) {
               </div>
               {items.map((it, i) => (
                 <div key={i} className="grid grid-cols-12 gap-2 items-center">
-                  <Input className="col-span-12 sm:col-span-5" placeholder="Item description" value={it.description} onChange={(e) => setItem(i, 'description', e.target.value)} />
+                  <Input list="reseller-products" className="col-span-12 sm:col-span-5" placeholder="Pick a product or type…" value={it.description} onChange={(e) => pickProduct(i, e.target.value)} />
                   <Input className="col-span-3 sm:col-span-2 !text-right" type="number" min="0" placeholder="Qty" value={it.quantity} onChange={(e) => setItem(i, 'quantity', e.target.value)} />
                   <Input className="col-span-3 sm:col-span-2 !text-right" type="number" min="0" step="0.01" placeholder="Unit" value={it.unit_price} onChange={(e) => setItem(i, 'unit_price', e.target.value)} />
                   <Input className="col-span-3 sm:col-span-2 !text-right" type="number" min="0" step="0.01" placeholder="Disc" value={it.discount} onChange={(e) => setItem(i, 'discount', e.target.value)} />
