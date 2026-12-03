@@ -141,6 +141,7 @@ const AUDIT_ROUTES = [
   [/^\/api\/projects(\/\d+)?$/, 'project'],
   [/^\/api\/customers(\/\d+)?$/, 'customer'],
   [/^\/api\/customer-sources/, 'customer source'],
+  [/^\/api\/customer-types/, 'customer type'],
   [/^\/api\/payments(\/\d+)?$/, 'payment'],
   [/^\/api\/expenses\/(categories|staff)/, 'expense category'],
   [/^\/api\/expenses(\/\d+)?$/, 'expense'],
@@ -619,13 +620,13 @@ app.get('/api/customers', auth, wrap(async (req, res) => {
 }));
 
 app.post('/api/customers', auth, wrap(async (req, res) => {
-  const { company, name, contact, messenger_name, source, region, province } = req.body;
+  const { company, name, contact, messenger_name, source, region, province, type } = req.body;
   if (!name) return res.status(400).json({ error: 'Name required' });
   const inserted = await run(`
-    INSERT INTO customers (company, name, contact, messenger_name, source, region, province)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO customers (company, name, contact, messenger_name, source, region, province, type)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     RETURNING *
-  `, [company || null, name, contact || null, messenger_name || null, source || 'facebook', region || null, province || null]);
+  `, [company || null, name, contact || null, messenger_name || null, source || 'facebook', region || null, province || null, type || 'Company']);
   res.status(201).json(inserted.rows[0]);
 }));
 
@@ -637,12 +638,12 @@ app.put('/api/customers/:id', auth, wrap(async (req, res) => {
     return res.status(400).json({ error: 'Name required' });
   }
   const merged = { ...existing };
-  for (const f of ['company', 'name', 'contact', 'messenger_name', 'source', 'region', 'province']) {
+  for (const f of ['company', 'name', 'contact', 'messenger_name', 'source', 'region', 'province', 'type']) {
     if (f in req.body) merged[f] = req.body[f];
   }
   await run(
-    'UPDATE customers SET company=?, name=?, contact=?, messenger_name=?, source=?, region=?, province=? WHERE id=?',
-    [merged.company || null, merged.name, merged.contact || null, merged.messenger_name || null, merged.source || 'facebook', merged.region || null, merged.province || null, req.params.id]
+    'UPDATE customers SET company=?, name=?, contact=?, messenger_name=?, source=?, region=?, province=?, type=? WHERE id=?',
+    [merged.company || null, merged.name, merged.contact || null, merged.messenger_name || null, merged.source || 'facebook', merged.region || null, merged.province || null, merged.type || null, req.params.id]
   );
   res.json(await get('SELECT * FROM customers WHERE id = ?', [req.params.id]));
 }));
@@ -725,6 +726,53 @@ app.delete('/api/customer-sources', auth, admin, wrap(async (req, res) => {
   const list = (await listCustomerSources()).filter((s) => s.toLowerCase() !== name.toLowerCase());
   await writeSetting('customer_sources', JSON.stringify(list));
   res.json(await listCustomerSources());
+}));
+
+// Customer types / segments — managed list (Company, MCGI Committees, Company
+// Brethren, …). Stored case-sensitively so acronyms like "MCGI" keep their case.
+const DEFAULT_TYPES = ['Company', 'MCGI Committees', 'Company Brethren'];
+async function listCustomerTypes() {
+  const row = await get("SELECT value FROM app_settings WHERE key='customer_types'");
+  let base = null;
+  try { base = row ? JSON.parse(row.value) : null; } catch { base = null; }
+  if (!base) base = DEFAULT_TYPES.slice();
+  const used = (await query("SELECT DISTINCT type FROM customers WHERE type IS NOT NULL AND type <> ''")).map((r) => r.type);
+  const seen = new Set();
+  const out = [];
+  for (const s of [...base, ...used]) {
+    const v = (s || '').trim();
+    if (v && !seen.has(v.toLowerCase())) { seen.add(v.toLowerCase()); out.push(v); }
+  }
+  return out;
+}
+app.get('/api/customer-types', auth, wrap(async (req, res) => {
+  res.json(await listCustomerTypes());
+}));
+app.post('/api/customer-types', auth, admin, wrap(async (req, res) => {
+  const name = String(req.body?.name || '').trim();
+  if (!name) return res.status(400).json({ error: 'Type name is required' });
+  const list = await listCustomerTypes();
+  if (!list.some((s) => s.toLowerCase() === name.toLowerCase())) list.push(name);
+  await writeSetting('customer_types', JSON.stringify(list));
+  res.status(201).json(await listCustomerTypes());
+}));
+app.put('/api/customer-types', auth, admin, wrap(async (req, res) => {
+  const oldName = String(req.body?.old || '').trim();
+  const newName = String(req.body?.new || '').trim();
+  if (!oldName || !newName) return res.status(400).json({ error: 'Both old and new names are required' });
+  await run('UPDATE customers SET type = ? WHERE type = ?', [newName, oldName]);
+  let list = (await listCustomerTypes()).filter((s) => s.toLowerCase() !== oldName.toLowerCase());
+  if (!list.some((s) => s.toLowerCase() === newName.toLowerCase())) list.push(newName);
+  await writeSetting('customer_types', JSON.stringify(list));
+  res.json(await listCustomerTypes());
+}));
+app.delete('/api/customer-types', auth, admin, wrap(async (req, res) => {
+  const name = String(req.body?.name || req.query?.name || '').trim();
+  if (!name) return res.status(400).json({ error: 'Type name is required' });
+  await run('UPDATE customers SET type = NULL WHERE type = ?', [name]);
+  const list = (await listCustomerTypes()).filter((s) => s.toLowerCase() !== name.toLowerCase());
+  await writeSetting('customer_types', JSON.stringify(list));
+  res.json(await listCustomerTypes());
 }));
 
 // ---------------------------------------------------------------------------

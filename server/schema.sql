@@ -243,6 +243,10 @@ ON CONFLICT (slug) DO NOTHING;
 ALTER TABLE customers ADD COLUMN IF NOT EXISTS region TEXT;
 ALTER TABLE customers ADD COLUMN IF NOT EXISTS province TEXT;
 
+-- Customer type/segment (Company, MCGI Committees, Company Brethren, …).
+-- The managed list lives in app_settings key 'customer_types' (configurable).
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS type TEXT;
+
 -- Configurable monitoring areas: region -> province; for NCR the "province"
 -- column holds the city/municipality and "district" holds its NCR district.
 -- New places can be added at runtime; this seed is the initial configuration

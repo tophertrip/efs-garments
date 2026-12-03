@@ -15,6 +15,14 @@ const sourceBadge = {
 };
 const badgeClass = (s) => sourceBadge[s] || 'bg-gray-100 text-gray-600';
 
+const DEFAULT_TYPES = ['Company', 'MCGI Committees', 'Company Brethren'];
+const typeBadge = {
+  'Company': 'bg-indigo-100 text-indigo-700',
+  'MCGI Committees': 'bg-amber-100 text-amber-700',
+  'Company Brethren': 'bg-teal-100 text-teal-700',
+};
+const typeBadgeClass = (t) => typeBadge[t] || 'bg-gray-100 text-gray-600';
+
 // Philippine regions in natural order (text sort would put "Region 10" before "Region 2").
 const REGION_ORDER = [
   'Region 1', 'Region 2', 'Region 3', 'Region 4', 'Region 5', 'Region 6',
@@ -23,7 +31,7 @@ const REGION_ORDER = [
 const regionRank = (r) => { const i = REGION_ORDER.indexOf(r); return i === -1 ? 999 : i; };
 const orderRegions = (list) => [...new Set(list)].sort((a, b) => regionRank(a) - regionRank(b) || a.localeCompare(b));
 
-function CustomerModal({ customer, sources, areas, onAreaAdded, onClose, onSaved }) {
+function CustomerModal({ customer, sources, types, areas, onAreaAdded, onClose, onSaved }) {
   const editing = Boolean(customer);
   const [form, setForm] = useState(() => ({
     company: customer?.company || '',
@@ -31,11 +39,14 @@ function CustomerModal({ customer, sources, areas, onAreaAdded, onClose, onSaved
     contact: customer?.contact || '',
     messenger_name: customer?.messenger_name || '',
     source: customer?.source || 'facebook',
+    type: customer?.type || 'Company',
     region: customer?.region || '',
     province: customer?.province || '',
   }));
   const [creatingSource, setCreatingSource] = useState(false);
   const [newSource, setNewSource] = useState('');
+  const [creatingType, setCreatingType] = useState(false);
+  const [newType, setNewType] = useState('');
   const [addingPlace, setAddingPlace] = useState(false);
   const [newPlace, setNewPlace] = useState('');
   const [savingPlace, setSavingPlace] = useState(false);
@@ -44,6 +55,7 @@ function CustomerModal({ customer, sources, areas, onAreaAdded, onClose, onSaved
 
   // Make sure the current value is always selectable, plus all known sources.
   const sourceOptions = [...new Set([...(sources || DEFAULT_SOURCES), form.source].filter(Boolean))];
+  const typeOptions = [...new Set([...(types || DEFAULT_TYPES), form.type].filter(Boolean))];
 
   // Region → province/city options, derived from the configurable areas list.
   const regions = orderRegions([...(areas || []).map((a) => a.region), form.region].filter(Boolean));
@@ -59,6 +71,14 @@ function CustomerModal({ customer, sources, areas, onAreaAdded, onClose, onSaved
     setForm({ ...form, source: s });
     setCreatingSource(false);
     setNewSource('');
+  }
+
+  function addType() {
+    const t = newType.trim(); // keep case (e.g. "MCGI Committees")
+    if (!t) return;
+    setForm({ ...form, type: t });
+    setCreatingType(false);
+    setNewType('');
   }
 
   async function addPlace() {
@@ -107,6 +127,24 @@ function CustomerModal({ customer, sources, areas, onAreaAdded, onClose, onSaved
                 onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addSource(); } }} />
               <Button type="button" variant="gold" onClick={addSource} className="whitespace-nowrap">Add</Button>
               <Button type="button" variant="ghost" onClick={() => { setCreatingSource(false); setNewSource(''); }}>Cancel</Button>
+            </div>
+          )}
+        </Field>
+        <Field label="Customer type">
+          {!creatingType ? (
+            <div className="flex gap-2">
+              <Select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })}>
+                {typeOptions.map((t) => <option key={t} value={t}>{t}</option>)}
+              </Select>
+              <Button type="button" variant="outline" onClick={() => setCreatingType(true)} className="whitespace-nowrap">+ New</Button>
+            </div>
+          ) : (
+            <div className="flex gap-2">
+              <Input autoFocus placeholder="New type (e.g. MCGI Committees)" value={newType}
+                onChange={(e) => setNewType(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addType(); } }} />
+              <Button type="button" variant="gold" onClick={addType} className="whitespace-nowrap">Add</Button>
+              <Button type="button" variant="ghost" onClick={() => { setCreatingType(false); setNewType(''); }}>Cancel</Button>
             </div>
           )}
         </Field>
@@ -162,8 +200,11 @@ export default function Customers() {
   const [view, setView] = useState('card'); // 'card' | 'list'
   const [showCats, setShowCats] = useState(false);
   const [managedSources, setManagedSources] = useState([]);
+  const [managedTypes, setManagedTypes] = useState([]);
   const [areas, setAreas] = useState([]);
   const [regionFilter, setRegionFilter] = useState('');
+  const [typeFilter, setTypeFilter] = useState('');
+  const [showTypes, setShowTypes] = useState(false);
 
   async function load() {
     setLoading(true);
@@ -171,8 +212,9 @@ export default function Customers() {
     setLoading(false);
   }
   function loadSources() { api.get('/customer-sources').then(setManagedSources).catch(() => {}); }
+  function loadTypes() { api.get('/customer-types').then(setManagedTypes).catch(() => {}); }
   function loadAreas() { api.get('/areas').then(setAreas).catch(() => {}); }
-  useEffect(() => { load(); loadSources(); loadAreas(); }, []);
+  useEffect(() => { load(); loadSources(); loadTypes(); loadAreas(); }, []);
 
   async function confirmDelete() {
     setDeleting(true);
@@ -189,6 +231,11 @@ export default function Customers() {
     [customers, managedSources]
   );
 
+  const allTypes = useMemo(
+    () => [...new Set([...(managedTypes.length ? managedTypes : DEFAULT_TYPES), ...customers.map((c) => c.type).filter(Boolean)])],
+    [customers, managedTypes]
+  );
+
   // Regions available to filter by — from the configured areas plus any already on customers.
   const regionOptions = useMemo(
     () => orderRegions([...areas.map((a) => a.region), ...customers.map((c) => c.region).filter(Boolean)]),
@@ -199,16 +246,17 @@ export default function Customers() {
     const q = search.trim().toLowerCase();
     return customers.filter((c) => {
       if (sourceFilter && c.source !== sourceFilter) return false;
+      if (typeFilter && c.type !== typeFilter) return false;
       if (regionFilter && c.region !== regionFilter) return false;
       if (!q) return true;
-      return [c.company, c.name, c.contact, c.messenger_name, c.region, c.province].some((v) => (v || '').toLowerCase().includes(q));
+      return [c.company, c.name, c.contact, c.messenger_name, c.region, c.province, c.type].some((v) => (v || '').toLowerCase().includes(q));
     });
-  }, [customers, search, sourceFilter, regionFilter]);
+  }, [customers, search, sourceFilter, typeFilter, regionFilter]);
 
   function exportCsv() {
-    const headers = ['Company', 'Contact Person', 'Contact', 'Messenger', 'Source', 'Region', 'Province/City', 'Projects', 'Since'];
+    const headers = ['Company', 'Contact Person', 'Contact', 'Messenger', 'Source', 'Type', 'Region', 'Province/City', 'Projects', 'Since'];
     const rows = filtered.map((c) => [
-      c.company || '', c.name, c.contact || '', c.messenger_name || '', c.source || '', c.region || '', c.province || '', c.project_count, c.created_at,
+      c.company || '', c.name, c.contact || '', c.messenger_name || '', c.source || '', c.type || '', c.region || '', c.province || '', c.project_count, c.created_at,
     ]);
     const csv = [headers, ...rows]
       .map((r) => r.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(','))
@@ -234,6 +282,7 @@ export default function Customers() {
         <div className="flex gap-2">
           <Button variant="outline" onClick={exportCsv} disabled={!filtered.length}>⬇ Export CSV</Button>
           {isAdmin && <Button variant="outline" onClick={() => setShowCats(true)}>🏷 Sources</Button>}
+          {isAdmin && <Button variant="outline" onClick={() => setShowTypes(true)}>👥 Types</Button>}
           <Button variant="gold" onClick={() => setShow(true)}>+ New Customer</Button>
         </div>
       </div>
@@ -251,6 +300,19 @@ export default function Customers() {
         />
       )}
 
+      {showTypes && (
+        <CategoryManager
+          title="Manage Customer Types"
+          subtitle="Rename updates all customers with that type. Deleting clears it from those customers."
+          load={() => api.get('/customer-types').then((a) => a.map((s) => ({ id: s, label: s })))}
+          onAdd={(name) => api.post('/customer-types', { name })}
+          onRename={(item, name) => api.put('/customer-types', { old: item.label, new: name })}
+          onDelete={(item) => api.del(`/customer-types?name=${encodeURIComponent(item.label)}`)}
+          onChanged={() => { loadTypes(); load(); }}
+          onClose={() => setShowTypes(false)}
+        />
+      )}
+
       {/* Controls: search, source filter, view toggle */}
       <Card className="p-4 mb-4">
         <div className="flex flex-wrap gap-3 items-center">
@@ -263,6 +325,10 @@ export default function Customers() {
           <Select className="max-w-[170px]" value={sourceFilter} onChange={(e) => setSourceFilter(e.target.value)}>
             <option value="">All sources</option>
             {allSources.map((s) => <option key={s} value={s}>{cap(s)}</option>)}
+          </Select>
+          <Select className="max-w-[170px]" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
+            <option value="">All types</option>
+            {allTypes.map((t) => <option key={t} value={t}>{t}</option>)}
           </Select>
           <Select className="max-w-[170px]" value={regionFilter} onChange={(e) => setRegionFilter(e.target.value)}>
             <option value="">All regions</option>
@@ -294,7 +360,10 @@ export default function Customers() {
                   </div>
                   {c.messenger_name && <div className="text-xs text-gray-500">💬 {c.messenger_name}</div>}
                 </div>
-                <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${badgeClass(c.source)}`}>{cap(c.source)}</span>
+                <div className="flex flex-col items-end gap-1 shrink-0">
+                  {c.type && <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${typeBadgeClass(c.type)}`}>{c.type}</span>}
+                  <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${badgeClass(c.source)}`}>{cap(c.source)}</span>
+                </div>
               </div>
               <div className="mt-3 text-sm text-gray-600">{c.contact || 'No contact info'}</div>
               {(c.region || c.province) && (
@@ -319,7 +388,7 @@ export default function Customers() {
             <table className="w-full text-sm">
               <thead className="bg-navy text-white text-left">
                 <tr>
-                  {['Company', 'Contact Person', 'Contact #', 'Source', 'Location', 'Projects', ''].map((h) => (
+                  {['Company', 'Contact Person', 'Contact #', 'Source', 'Type', 'Location', 'Projects', ''].map((h) => (
                     <th key={h} className="px-4 py-3 font-semibold whitespace-nowrap">{h}</th>
                   ))}
                 </tr>
@@ -331,6 +400,7 @@ export default function Customers() {
                     <td className="px-4 py-3">{c.name}</td>
                     <td className="px-4 py-3 whitespace-nowrap">{c.contact || '—'}</td>
                     <td className="px-4 py-3"><span className={`text-xs px-2 py-0.5 rounded-full font-medium ${badgeClass(c.source)}`}>{cap(c.source)}</span></td>
+                    <td className="px-4 py-3">{c.type ? <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${typeBadgeClass(c.type)}`}>{c.type}</span> : <span className="text-gray-400">—</span>}</td>
                     <td className="px-4 py-3 whitespace-nowrap text-gray-600">{c.region ? `${c.region}${c.province ? ` · ${c.province}` : ''}` : <span className="text-gray-400">—</span>}</td>
                     <td className="px-4 py-3">{c.project_count}</td>
                     <td className="px-4 py-3 whitespace-nowrap text-right">
@@ -347,8 +417,8 @@ export default function Customers() {
         </Card>
       )}
 
-      {show && <CustomerModal sources={allSources} areas={areas} onAreaAdded={loadAreas} onClose={() => setShow(false)} onSaved={load} />}
-      {editCustomer && <CustomerModal customer={editCustomer} sources={allSources} areas={areas} onAreaAdded={loadAreas} onClose={() => setEditCustomer(null)} onSaved={load} />}
+      {show && <CustomerModal sources={allSources} types={allTypes} areas={areas} onAreaAdded={loadAreas} onClose={() => setShow(false)} onSaved={load} />}
+      {editCustomer && <CustomerModal customer={editCustomer} sources={allSources} types={allTypes} areas={areas} onAreaAdded={loadAreas} onClose={() => setEditCustomer(null)} onSaved={load} />}
       {toDelete && (
         <ConfirmDialog
           title={`Delete ${toDelete.company || toDelete.name}?`}
