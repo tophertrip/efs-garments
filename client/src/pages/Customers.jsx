@@ -15,7 +15,15 @@ const sourceBadge = {
 };
 const badgeClass = (s) => sourceBadge[s] || 'bg-gray-100 text-gray-600';
 
-function CustomerModal({ customer, sources, onClose, onSaved }) {
+// Philippine regions in natural order (text sort would put "Region 10" before "Region 2").
+const REGION_ORDER = [
+  'Region 1', 'Region 2', 'Region 3', 'Region 4', 'Region 5', 'Region 6',
+  'Region 7', 'Region 8', 'Region 9', 'Region 10', 'Region 11', 'Region 12', 'NCR',
+];
+const regionRank = (r) => { const i = REGION_ORDER.indexOf(r); return i === -1 ? 999 : i; };
+const orderRegions = (list) => [...new Set(list)].sort((a, b) => regionRank(a) - regionRank(b) || a.localeCompare(b));
+
+function CustomerModal({ customer, sources, areas, onAreaAdded, onClose, onSaved }) {
   const editing = Boolean(customer);
   const [form, setForm] = useState(() => ({
     company: customer?.company || '',
@@ -23,14 +31,27 @@ function CustomerModal({ customer, sources, onClose, onSaved }) {
     contact: customer?.contact || '',
     messenger_name: customer?.messenger_name || '',
     source: customer?.source || 'facebook',
+    region: customer?.region || '',
+    province: customer?.province || '',
   }));
   const [creatingSource, setCreatingSource] = useState(false);
   const [newSource, setNewSource] = useState('');
+  const [addingPlace, setAddingPlace] = useState(false);
+  const [newPlace, setNewPlace] = useState('');
+  const [savingPlace, setSavingPlace] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   // Make sure the current value is always selectable, plus all known sources.
   const sourceOptions = [...new Set([...(sources || DEFAULT_SOURCES), form.source].filter(Boolean))];
+
+  // Region → province/city options, derived from the configurable areas list.
+  const regions = orderRegions([...(areas || []).map((a) => a.region), form.region].filter(Boolean));
+  const provinceOptions = [
+    ...new Set((areas || []).filter((a) => a.region === form.region).map((a) => a.province)
+      .concat(form.province && form.region ? [form.province] : [])),
+  ].sort((a, b) => a.localeCompare(b));
+  const provinceLabel = form.region === 'NCR' ? 'City / Municipality' : 'Province';
 
   function addSource() {
     const s = newSource.trim().toLowerCase();
@@ -38,6 +59,18 @@ function CustomerModal({ customer, sources, onClose, onSaved }) {
     setForm({ ...form, source: s });
     setCreatingSource(false);
     setNewSource('');
+  }
+
+  async function addPlace() {
+    const name = newPlace.trim();
+    if (!name || !form.region) return;
+    setSavingPlace(true);
+    try {
+      await api.post('/areas', { region: form.region, province: name });
+      setForm((f) => ({ ...f, province: name }));
+      setAddingPlace(false); setNewPlace('');
+      onAreaAdded?.(); // refresh the shared list so the new place appears everywhere
+    } catch (e) { setError(e.message); } finally { setSavingPlace(false); }
   }
 
   async function submit(e) {
@@ -77,6 +110,38 @@ function CustomerModal({ customer, sources, onClose, onSaved }) {
             </div>
           )}
         </Field>
+
+        {/* Location: region → province/city (configurable PH geographic coverage) */}
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Region">
+            <Select value={form.region} onChange={(e) => { setForm({ ...form, region: e.target.value, province: '' }); setAddingPlace(false); }}>
+              <option value="">— Select —</option>
+              {regions.map((r) => <option key={r} value={r}>{r}</option>)}
+            </Select>
+          </Field>
+          <Field label={provinceLabel}>
+            {!addingPlace ? (
+              <div className="flex gap-2">
+                <Select value={form.province} disabled={!form.region}
+                  onChange={(e) => setForm({ ...form, province: e.target.value })}>
+                  <option value="">{form.region ? '— Select —' : 'Pick a region first'}</option>
+                  {provinceOptions.map((p) => <option key={p} value={p}>{p}</option>)}
+                </Select>
+                <Button type="button" variant="outline" disabled={!form.region} title="Add a place to this region"
+                  onClick={() => setAddingPlace(true)} className="whitespace-nowrap">+</Button>
+              </div>
+            ) : (
+              <div className="flex gap-2">
+                <Input autoFocus placeholder={`New ${provinceLabel.toLowerCase()}`} value={newPlace}
+                  onChange={(e) => setNewPlace(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addPlace(); } }} />
+                <Button type="button" variant="gold" disabled={savingPlace} onClick={addPlace} className="whitespace-nowrap">{savingPlace ? '…' : 'Add'}</Button>
+                <Button type="button" variant="ghost" onClick={() => { setAddingPlace(false); setNewPlace(''); }}>✕</Button>
+              </div>
+            )}
+          </Field>
+        </div>
+
         <div className="flex justify-end gap-2"><Button variant="ghost" type="button" onClick={onClose}>Cancel</Button><Button variant="gold" disabled={busy}>Save</Button></div>
       </form>
     </Modal>
@@ -97,6 +162,8 @@ export default function Customers() {
   const [view, setView] = useState('card'); // 'card' | 'list'
   const [showCats, setShowCats] = useState(false);
   const [managedSources, setManagedSources] = useState([]);
+  const [areas, setAreas] = useState([]);
+  const [regionFilter, setRegionFilter] = useState('');
 
   async function load() {
     setLoading(true);
@@ -104,7 +171,8 @@ export default function Customers() {
     setLoading(false);
   }
   function loadSources() { api.get('/customer-sources').then(setManagedSources).catch(() => {}); }
-  useEffect(() => { load(); loadSources(); }, []);
+  function loadAreas() { api.get('/areas').then(setAreas).catch(() => {}); }
+  useEffect(() => { load(); loadSources(); loadAreas(); }, []);
 
   async function confirmDelete() {
     setDeleting(true);
@@ -121,19 +189,26 @@ export default function Customers() {
     [customers, managedSources]
   );
 
+  // Regions available to filter by — from the configured areas plus any already on customers.
+  const regionOptions = useMemo(
+    () => orderRegions([...areas.map((a) => a.region), ...customers.map((c) => c.region).filter(Boolean)]),
+    [areas, customers]
+  );
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return customers.filter((c) => {
       if (sourceFilter && c.source !== sourceFilter) return false;
+      if (regionFilter && c.region !== regionFilter) return false;
       if (!q) return true;
-      return [c.company, c.name, c.contact, c.messenger_name].some((v) => (v || '').toLowerCase().includes(q));
+      return [c.company, c.name, c.contact, c.messenger_name, c.region, c.province].some((v) => (v || '').toLowerCase().includes(q));
     });
-  }, [customers, search, sourceFilter]);
+  }, [customers, search, sourceFilter, regionFilter]);
 
   function exportCsv() {
-    const headers = ['Company', 'Contact Person', 'Contact', 'Messenger', 'Source', 'Projects', 'Since'];
+    const headers = ['Company', 'Contact Person', 'Contact', 'Messenger', 'Source', 'Region', 'Province/City', 'Projects', 'Since'];
     const rows = filtered.map((c) => [
-      c.company || '', c.name, c.contact || '', c.messenger_name || '', c.source || '', c.project_count, c.created_at,
+      c.company || '', c.name, c.contact || '', c.messenger_name || '', c.source || '', c.region || '', c.province || '', c.project_count, c.created_at,
     ]);
     const csv = [headers, ...rows]
       .map((r) => r.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(','))
@@ -185,9 +260,13 @@ export default function Customers() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
-          <Select className="max-w-[200px]" value={sourceFilter} onChange={(e) => setSourceFilter(e.target.value)}>
+          <Select className="max-w-[170px]" value={sourceFilter} onChange={(e) => setSourceFilter(e.target.value)}>
             <option value="">All sources</option>
             {allSources.map((s) => <option key={s} value={s}>{cap(s)}</option>)}
+          </Select>
+          <Select className="max-w-[170px]" value={regionFilter} onChange={(e) => setRegionFilter(e.target.value)}>
+            <option value="">All regions</option>
+            {regionOptions.map((r) => <option key={r} value={r}>{r}</option>)}
           </Select>
           <div className="flex gap-1 bg-cloud rounded-lg p-1 ml-auto">
             {[['card', '▦ Cards'], ['list', '☰ List']].map(([k, lbl]) => (
@@ -218,6 +297,9 @@ export default function Customers() {
                 <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${badgeClass(c.source)}`}>{cap(c.source)}</span>
               </div>
               <div className="mt-3 text-sm text-gray-600">{c.contact || 'No contact info'}</div>
+              {(c.region || c.province) && (
+                <div className="mt-1 text-xs text-gray-500">📍 {[c.province, c.region].filter(Boolean).join(', ')}</div>
+              )}
               <div className="mt-4 flex items-center justify-between text-sm">
                 <span className="font-semibold text-navy">{c.project_count} project{c.project_count !== 1 ? 's' : ''}</span>
                 <span className="text-xs text-gray-400">since {fmtDate(c.created_at)}</span>
@@ -237,7 +319,7 @@ export default function Customers() {
             <table className="w-full text-sm">
               <thead className="bg-navy text-white text-left">
                 <tr>
-                  {['Company', 'Contact Person', 'Contact #', 'Source', 'Projects', ''].map((h) => (
+                  {['Company', 'Contact Person', 'Contact #', 'Source', 'Location', 'Projects', ''].map((h) => (
                     <th key={h} className="px-4 py-3 font-semibold whitespace-nowrap">{h}</th>
                   ))}
                 </tr>
@@ -249,6 +331,7 @@ export default function Customers() {
                     <td className="px-4 py-3">{c.name}</td>
                     <td className="px-4 py-3 whitespace-nowrap">{c.contact || '—'}</td>
                     <td className="px-4 py-3"><span className={`text-xs px-2 py-0.5 rounded-full font-medium ${badgeClass(c.source)}`}>{cap(c.source)}</span></td>
+                    <td className="px-4 py-3 whitespace-nowrap text-gray-600">{c.region ? `${c.region}${c.province ? ` · ${c.province}` : ''}` : <span className="text-gray-400">—</span>}</td>
                     <td className="px-4 py-3">{c.project_count}</td>
                     <td className="px-4 py-3 whitespace-nowrap text-right">
                       <button onClick={() => setEditCustomer(c)} className="text-xs font-medium text-navy hover:underline">✏️ Edit</button>
@@ -264,8 +347,8 @@ export default function Customers() {
         </Card>
       )}
 
-      {show && <CustomerModal sources={allSources} onClose={() => setShow(false)} onSaved={load} />}
-      {editCustomer && <CustomerModal customer={editCustomer} sources={allSources} onClose={() => setEditCustomer(null)} onSaved={load} />}
+      {show && <CustomerModal sources={allSources} areas={areas} onAreaAdded={loadAreas} onClose={() => setShow(false)} onSaved={load} />}
+      {editCustomer && <CustomerModal customer={editCustomer} sources={allSources} areas={areas} onAreaAdded={loadAreas} onClose={() => setEditCustomer(null)} onSaved={load} />}
       {toDelete && (
         <ConfirmDialog
           title={`Delete ${toDelete.company || toDelete.name}?`}

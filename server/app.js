@@ -619,13 +619,13 @@ app.get('/api/customers', auth, wrap(async (req, res) => {
 }));
 
 app.post('/api/customers', auth, wrap(async (req, res) => {
-  const { company, name, contact, messenger_name, source } = req.body;
+  const { company, name, contact, messenger_name, source, region, province } = req.body;
   if (!name) return res.status(400).json({ error: 'Name required' });
   const inserted = await run(`
-    INSERT INTO customers (company, name, contact, messenger_name, source)
-    VALUES (?, ?, ?, ?, ?)
+    INSERT INTO customers (company, name, contact, messenger_name, source, region, province)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
     RETURNING *
-  `, [company || null, name, contact || null, messenger_name || null, source || 'facebook']);
+  `, [company || null, name, contact || null, messenger_name || null, source || 'facebook', region || null, province || null]);
   res.status(201).json(inserted.rows[0]);
 }));
 
@@ -637,12 +637,12 @@ app.put('/api/customers/:id', auth, wrap(async (req, res) => {
     return res.status(400).json({ error: 'Name required' });
   }
   const merged = { ...existing };
-  for (const f of ['company', 'name', 'contact', 'messenger_name', 'source']) {
+  for (const f of ['company', 'name', 'contact', 'messenger_name', 'source', 'region', 'province']) {
     if (f in req.body) merged[f] = req.body[f];
   }
   await run(
-    'UPDATE customers SET company=?, name=?, contact=?, messenger_name=?, source=? WHERE id=?',
-    [merged.company || null, merged.name, merged.contact || null, merged.messenger_name || null, merged.source || 'facebook', req.params.id]
+    'UPDATE customers SET company=?, name=?, contact=?, messenger_name=?, source=?, region=?, province=? WHERE id=?',
+    [merged.company || null, merged.name, merged.contact || null, merged.messenger_name || null, merged.source || 'facebook', merged.region || null, merged.province || null, req.params.id]
   );
   res.json(await get('SELECT * FROM customers WHERE id = ?', [req.params.id]));
 }));
@@ -657,6 +657,28 @@ app.delete('/api/customers/:id', auth, wrap(async (req, res) => {
   }
   await run('DELETE FROM customers WHERE id = ?', [req.params.id]);
   res.json({ ok: true });
+}));
+
+// ---------------------------------------------------------------------------
+// Philippine areas — configurable region / province (+ NCR district) list used
+// to categorize customers by location. The seeded set is the initial config;
+// anyone signed in can add a new place (e.g. while tagging a customer).
+// ---------------------------------------------------------------------------
+app.get('/api/areas', auth, wrap(async (req, res) => {
+  res.json(await query('SELECT id, region, province, district, active FROM ph_areas WHERE active ORDER BY region, province'));
+}));
+
+app.post('/api/areas', auth, wrap(async (req, res) => {
+  const region = String(req.body.region || '').trim();
+  const province = String(req.body.province || '').trim();
+  const district = String(req.body.district || '').trim() || null;
+  if (!region || !province) return res.status(400).json({ error: 'Region and province/city are required' });
+  await run(
+    'INSERT INTO ph_areas (region, province, district) VALUES (?, ?, ?) ON CONFLICT (region, province) DO NOTHING',
+    [region, province, district]
+  );
+  const row = await get('SELECT id, region, province, district, active FROM ph_areas WHERE region = ? AND province = ?', [region, province]);
+  res.status(201).json(row);
 }));
 
 // Customer sources — the managed "category" list for customers (add/rename/delete).
@@ -1957,14 +1979,14 @@ app.delete('/api/store/sales/:id', auth, admin, wrap(async (req, res) => {
 // Tables in foreign-key dependency order (parents first). Insert in this order
 // on restore; delete in reverse.
 const BACKUP_TABLES = [
-  'users', 'customers', 'categories', 'projects', 'project_items', 'project_comments',
+  'users', 'customers', 'categories', 'ph_areas', 'projects', 'project_items', 'project_comments',
   'project_logs', 'tasks', 'payments', 'expenses', 'inventory_items', 'inventory_txns',
   'stores', 'store_products', 'store_product_variants', 'store_prices', 'store_sales', 'store_sale_items',
   'activity_log', 'app_settings',
 ];
 // Tables whose id sequence must be re-synced after a restore.
 const SERIAL_TABLES = [
-  'users', 'customers', 'categories', 'projects', 'project_items', 'project_comments',
+  'users', 'customers', 'categories', 'ph_areas', 'projects', 'project_items', 'project_comments',
   'project_logs', 'tasks', 'payments', 'expenses', 'inventory_items', 'inventory_txns',
   'stores', 'store_products', 'store_product_variants', 'store_prices', 'store_sales', 'store_sale_items',
   'activity_log',
