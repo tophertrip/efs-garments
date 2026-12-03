@@ -795,6 +795,7 @@ const RESELLER_ORDER_STATUSES = ['pending', 'fulfilled', 'cancelled'];
 // Normalize POS-style line items and compute order roll-ups (subtotal, qty, total).
 function normalizeResellerOrder(body) {
   const order_discount = Math.max(0, Number(body.order_discount) || 0);
+  const delivery_charge = Math.max(0, Number(body.delivery_charge) || 0);
   const items = (Array.isArray(body.items) ? body.items : [])
     .map((it) => {
       const quantity = Math.max(0, Number(it.quantity) || 0);
@@ -810,16 +811,18 @@ function normalizeResellerOrder(body) {
     return {
       items,
       quantity: items.reduce((a, it) => a + it.quantity, 0),
-      total_amount: Math.max(0, subtotal - lineDisc - order_discount),
+      total_amount: Math.max(0, subtotal - lineDisc - order_discount) + delivery_charge,
       order_discount,
+      delivery_charge,
     };
   }
   // No items supplied — fall back to the flat quantity/total fields (legacy path).
   return {
     items: [],
     quantity: Number(body.quantity) || 0,
-    total_amount: Math.max(0, (Number(body.total_amount) || 0) - order_discount),
+    total_amount: Math.max(0, (Number(body.total_amount) || 0) - order_discount) + delivery_charge,
     order_discount,
+    delivery_charge,
   };
 }
 
@@ -938,10 +941,10 @@ app.post('/api/reseller-orders', auth, wrap(async (req, res) => {
   try {
     await client.query('BEGIN');
     const ins = await client.query(`
-      INSERT INTO reseller_orders (reseller_id, order_date, description, quantity, total_amount, order_discount, discount_note, status, notes)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id
+      INSERT INTO reseller_orders (reseller_id, order_date, description, quantity, total_amount, order_discount, delivery_charge, discount_note, status, notes)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id
     `, [reseller_id, order_date || null, description || null, norm.quantity, norm.total_amount, norm.order_discount,
-        discount_note || null, RESELLER_ORDER_STATUSES.includes(status) ? status : 'pending', notes || null]);
+        norm.delivery_charge, discount_note || null, RESELLER_ORDER_STATUSES.includes(status) ? status : 'pending', notes || null]);
     if (norm.items.length) await writeResellerItems(client, ins.rows[0].id, norm.items);
     await client.query('COMMIT');
     res.status(201).json(await getResellerOrderFull(ins.rows[0].id));
@@ -960,15 +963,16 @@ app.put('/api/reseller-orders/:id', auth, wrap(async (req, res) => {
   const status = RESELLER_ORDER_STATUSES.includes(pick('status')) ? pick('status') : 'pending';
 
   // When an items[] array is sent, recompute roll-ups + rewrite items; otherwise keep the flat totals.
-  let quantity, total_amount, order_discount, rewriteItems = false, items = [];
+  let quantity, total_amount, order_discount, delivery_charge, rewriteItems = false, items = [];
   if ('items' in req.body) {
     const norm = normalizeResellerOrder(req.body);
-    ({ quantity, total_amount, order_discount, items } = norm);
+    ({ quantity, total_amount, order_discount, delivery_charge, items } = norm);
     rewriteItems = true;
   } else {
     quantity = 'quantity' in req.body ? Number(req.body.quantity) || 0 : existing.quantity;
     total_amount = 'total_amount' in req.body ? Number(req.body.total_amount) || 0 : existing.total_amount;
     order_discount = 'order_discount' in req.body ? Number(req.body.order_discount) || 0 : existing.order_discount;
+    delivery_charge = 'delivery_charge' in req.body ? Number(req.body.delivery_charge) || 0 : existing.delivery_charge;
   }
 
   const client = await pool.connect();
@@ -976,9 +980,9 @@ app.put('/api/reseller-orders/:id', auth, wrap(async (req, res) => {
     await client.query('BEGIN');
     await client.query(`
       UPDATE reseller_orders SET reseller_id=$1, order_date=$2, description=$3, quantity=$4, total_amount=$5,
-             order_discount=$6, discount_note=$7, status=$8, notes=$9 WHERE id=$10
+             order_discount=$6, delivery_charge=$7, discount_note=$8, status=$9, notes=$10 WHERE id=$11
     `, [reseller_id, order_date || null, description || null, Number(quantity) || 0, Number(total_amount) || 0,
-        Number(order_discount) || 0, discount_note || null, status, notes || null, req.params.id]);
+        Number(order_discount) || 0, Number(delivery_charge) || 0, discount_note || null, status, notes || null, req.params.id]);
     if (rewriteItems) await writeResellerItems(client, req.params.id, items);
     await client.query('COMMIT');
     res.json(await getResellerOrderFull(req.params.id));

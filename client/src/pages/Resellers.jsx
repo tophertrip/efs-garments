@@ -122,9 +122,9 @@ function OrderModal({ order, resellers, defaultResellerId, onClose, onSaved }) {
     order_date: order?.order_date || new Date().toISOString().slice(0, 10),
     status: order?.status || 'pending',
     notes: order?.notes || '',
-    discount_note: order?.discount_note || '',
   }));
   const [orderDiscount, setOrderDiscount] = useState(order?.order_discount ?? 0);
+  const [deliveryCharge, setDeliveryCharge] = useState(order?.delivery_charge ?? 0);
   const [items, setItems] = useState([blankItem()]);
   const [loadingItems, setLoadingItems] = useState(editing);
   const [products, setProducts] = useState([]);
@@ -156,8 +156,9 @@ function OrderModal({ order, resellers, defaultResellerId, onClose, onSaved }) {
     if (!editing) return;
     api.get(`/reseller-orders/${order.id}`).then((full) => {
       setForm((f) => ({ ...f, reseller_id: full.reseller_id, order_date: full.order_date || f.order_date,
-        status: full.status, notes: full.notes || '', discount_note: full.discount_note || '' }));
+        status: full.status, notes: full.notes || '' }));
       setOrderDiscount(full.order_discount || 0);
+      setDeliveryCharge(full.delivery_charge || 0);
       if (full.items?.length) {
         setItems(full.items.map((it) => ({ description: it.description || '', quantity: it.quantity, unit_price: it.unit_price, discount: it.discount })));
       } else if (Number(full.total_amount) > 0) {
@@ -172,7 +173,7 @@ function OrderModal({ order, resellers, defaultResellerId, onClose, onSaved }) {
   const lineTotal = (it) => Math.max(0, (Number(it.quantity) || 0) * (Number(it.unit_price) || 0) - (Number(it.discount) || 0));
   const subtotal = items.reduce((a, it) => a + (Number(it.quantity) || 0) * (Number(it.unit_price) || 0), 0);
   const lineDisc = items.reduce((a, it) => a + (Number(it.discount) || 0), 0);
-  const total = Math.max(0, subtotal - lineDisc - (Number(orderDiscount) || 0));
+  const total = Math.max(0, subtotal - lineDisc - (Number(orderDiscount) || 0)) + (Number(deliveryCharge) || 0);
 
   const setItem = (i, field, val) => setItems((arr) => arr.map((it, idx) => (idx === i ? { ...it, [field]: val } : it)));
   const addItem = () => setItems((arr) => [...arr, blankItem()]);
@@ -189,6 +190,7 @@ function OrderModal({ order, resellers, defaultResellerId, onClose, onSaved }) {
         ...form,
         reseller_id: Number(form.reseller_id),
         order_discount: Number(orderDiscount) || 0,
+        delivery_charge: Number(deliveryCharge) || 0,
         items: clean.map((it) => ({ description: it.description, quantity: Number(it.quantity) || 0, unit_price: Number(it.unit_price) || 0, discount: Number(it.discount) || 0 })),
       };
       if (editing) await api.put(`/reseller-orders/${order.id}`, payload);
@@ -272,14 +274,16 @@ function OrderModal({ order, resellers, defaultResellerId, onClose, onSaved }) {
               <input type="number" min="0" step="0.01" value={orderDiscount} onChange={(e) => setOrderDiscount(e.target.value)}
                 className="w-24 text-right border border-gray-200 rounded px-2 py-1" />
             </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-gray-600">Delivery charge</span>
+              <input type="number" min="0" step="0.01" value={deliveryCharge} onChange={(e) => setDeliveryCharge(e.target.value)}
+                className="w-24 text-right border border-gray-200 rounded px-2 py-1" />
+            </div>
             <div className="flex justify-between font-extrabold text-navy text-base border-t border-gray-200 pt-1"><span>Total</span><span>{peso(total)}</span></div>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <Field label="Discount note (optional)"><Input value={form.discount_note} onChange={(e) => setForm({ ...form, discount_note: e.target.value })} placeholder="Reason for discount" /></Field>
-          <Field label="Order notes"><Input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></Field>
-        </div>
+        <Field label="Order notes"><Input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></Field>
         <div className="flex justify-end gap-2"><Button variant="ghost" type="button" onClick={onClose}>Cancel</Button><Button variant="gold" disabled={busy}>Save</Button></div>
       </form>
     </Modal>
@@ -355,8 +359,15 @@ function OrderDetailModal({ orderId, isAdmin, onClose, onChanged, onEdit }) {
                   </tr>
                 ))}
               </tbody>
-              {Number(order.order_discount) > 0 && (
-                <tfoot><tr className="text-gray-500"><td className="px-3 py-2" colSpan={4}>Order discount{order.discount_note ? ` — ${order.discount_note}` : ''}</td><td className="px-3 py-2 text-right text-red-500">− {peso(order.order_discount)}</td></tr></tfoot>
+              {(Number(order.order_discount) > 0 || Number(order.delivery_charge) > 0) && (
+                <tfoot>
+                  {Number(order.order_discount) > 0 && (
+                    <tr className="text-gray-500"><td className="px-3 py-2" colSpan={4}>Order discount</td><td className="px-3 py-2 text-right text-red-500">− {peso(order.order_discount)}</td></tr>
+                  )}
+                  {Number(order.delivery_charge) > 0 && (
+                    <tr className="text-gray-500"><td className="px-3 py-2" colSpan={4}>🚚 Delivery charge</td><td className="px-3 py-2 text-right text-navy">+ {peso(order.delivery_charge)}</td></tr>
+                  )}
+                </tfoot>
               )}
             </table>
           </div>

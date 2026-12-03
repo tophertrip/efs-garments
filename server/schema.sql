@@ -417,3 +417,4 @@ CREATE TABLE IF NOT EXISTS reseller_order_items (
   line_total NUMERIC(12,2) NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ DEFAULT now()
 );
+ALTER TABLE reseller_orders ADD COLUMN IF NOT EXISTS delivery_charge NUMERIC(12,2) NOT NULL DEFAULT 0;
