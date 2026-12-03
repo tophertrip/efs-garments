@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, Link } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
-import { fmtDate } from '../constants';
-import { Card, Spinner, Button, Modal, Field, Input, Select, Empty, ConfirmDialog } from '../components';
+import { fmtDate, peso } from '../constants';
+import { Card, Spinner, Button, Modal, Field, Input, Select, Empty, ConfirmDialog, StageBadge } from '../components';
 import CategoryManager from '../CategoryManager';
 
 const DEFAULT_SOURCES = ['Referral', 'Social Media'];
@@ -48,11 +48,18 @@ function CustomerModal({ customer, sources, types, areas, onAreaAdded, onClose, 
     name: customer?.name || '',
     contact: customer?.contact || '',
     messenger_name: customer?.messenger_name || '',
-    source: customer?.source || 'facebook',
+    source: customer?.source || 'Social Media',
     type: customer?.type || '',
     region: customer?.region || '',
     province: customer?.province || '',
   }));
+  const [projects, setProjects] = useState(null);
+  useEffect(() => {
+    if (!customer?.id) { setProjects([]); return; }
+    let alive = true;
+    api.get(`/customers/${customer.id}/projects`).then((r) => { if (alive) setProjects(r); }).catch(() => { if (alive) setProjects([]); });
+    return () => { alive = false; };
+  }, [customer?.id]);
   const [creatingSource, setCreatingSource] = useState(false);
   const [newSource, setNewSource] = useState('');
   const [creatingType, setCreatingType] = useState(false);
@@ -190,6 +197,31 @@ function CustomerModal({ customer, sources, types, areas, onAreaAdded, onClose, 
             )}
           </Field>
         </div>
+
+        {editing && (
+          <div className="pt-1">
+            <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-1">
+              Projects / Job Orders{projects ? ` (${projects.length})` : ''}
+            </div>
+            {projects === null ? (
+              <p className="text-sm text-gray-400">Loading…</p>
+            ) : projects.length === 0 ? (
+              <p className="text-sm text-gray-400">No projects yet for this customer.</p>
+            ) : (
+              <div className="rounded-lg border border-gray-100 divide-y divide-gray-100 max-h-56 overflow-y-auto">
+                {projects.map((p) => (
+                  <Link key={p.id} to={`/projects/${p.id}`}
+                    className="flex items-center gap-2 px-3 py-2 hover:bg-cloud transition-colors">
+                    <span className="font-bold text-navy whitespace-nowrap">{p.job_order_number}</span>
+                    <span className="text-sm text-gray-600 truncate flex-1 min-w-0">{p.project_name || '—'}</span>
+                    <StageBadge status={p.status} />
+                    <span className="text-sm font-medium text-navy whitespace-nowrap">{peso(p.total_amount)}</span>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="flex justify-end gap-2"><Button variant="ghost" type="button" onClick={onClose}>Cancel</Button><Button variant="gold" disabled={busy}>Save</Button></div>
       </form>

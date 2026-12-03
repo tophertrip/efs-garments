@@ -619,6 +619,18 @@ app.get('/api/customers', auth, wrap(async (req, res) => {
   res.json(rows);
 }));
 
+// Projects (job orders) belonging to a customer — for the customer detail view.
+app.get('/api/customers/:id/projects', auth, wrap(async (req, res) => {
+  const rows = await query(`
+    SELECT id, job_order_number, project_name, category, status,
+           COALESCE(total_amount, 0)::float AS total_amount, quantity, target_date, created_at
+    FROM projects
+    WHERE customer_id = ?
+    ORDER BY created_at DESC, id DESC
+  `, [req.params.id]);
+  res.json(rows);
+}));
+
 app.post('/api/customers', auth, wrap(async (req, res) => {
   const { company, name, contact, messenger_name, source, region, province, type } = req.body;
   if (!name) return res.status(400).json({ error: 'Name required' });
