@@ -153,7 +153,15 @@ export default function ProjectDetail() {
             <PriorityBadge priority={project.priority} />
           </div>
           {project.project_name && <p className="text-lg font-semibold text-gray-800 mt-1">{project.project_name}</p>}
-          <p className="text-gray-600 mt-0.5">{project.customer_name}</p>
+          {project.customer_id ? (
+            <Link to={`/customers/${project.customer_id}`}
+              className="text-gray-600 mt-0.5 inline-block hover:text-navy hover:underline print:no-underline"
+              title="View customer details">
+              👤 {project.customer_name || 'View customer'}
+            </Link>
+          ) : (
+            <p className="text-gray-600 mt-0.5">{project.customer_name}</p>
+          )}
         </div>
         <div className="flex items-center gap-2 flex-wrap print:hidden">
           <Button variant="outline" onClick={() => window.print()}>🖨️ Print / PDF</Button>

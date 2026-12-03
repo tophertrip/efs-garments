@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useParams, useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { fmtDate } from '../constants';
@@ -198,6 +199,8 @@ function CustomerModal({ customer, sources, types, areas, onAreaAdded, onClose, 
 
 export default function Customers() {
   const { isAdmin } = useAuth();
+  const { id: routeId } = useParams();
+  const navigate = useNavigate();
   const [customers, setCustomers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [show, setShow] = useState(false);
@@ -225,6 +228,13 @@ export default function Customers() {
   function loadTypes() { api.get('/customer-types').then(setManagedTypes).catch(() => {}); }
   function loadAreas() { api.get('/areas').then(setAreas).catch(() => {}); }
   useEffect(() => { load(); loadSources(); loadTypes(); loadAreas(); }, []);
+
+  // Deep link: /customers/:id (e.g. from a project) opens that customer's detail.
+  useEffect(() => {
+    if (!routeId || !customers.length) return;
+    const c = customers.find((x) => String(x.id) === String(routeId));
+    if (c) setEditCustomer(c);
+  }, [routeId, customers]);
 
   async function confirmDelete() {
     setDeleting(true);
@@ -428,7 +438,7 @@ export default function Customers() {
       )}
 
       {show && <CustomerModal sources={allSources} types={allTypes} areas={areas} onAreaAdded={loadAreas} onClose={() => setShow(false)} onSaved={load} />}
-      {editCustomer && <CustomerModal customer={editCustomer} sources={allSources} types={allTypes} areas={areas} onAreaAdded={loadAreas} onClose={() => setEditCustomer(null)} onSaved={load} />}
+      {editCustomer && <CustomerModal customer={editCustomer} sources={allSources} types={allTypes} areas={areas} onAreaAdded={loadAreas} onClose={() => { setEditCustomer(null); if (routeId) navigate('/customers', { replace: true }); }} onSaved={load} />}
       {toDelete && (
         <ConfirmDialog
           title={`Delete ${toDelete.company || toDelete.name}?`}

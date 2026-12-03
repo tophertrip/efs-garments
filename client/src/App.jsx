@@ -45,6 +45,7 @@ export default function App() {
       <Route path="/projects/:id" element={<Protected><ProjectDetail /></Protected>} />
       <Route path="/calendar" element={<Protected tab="calendar"><CalendarPage /></Protected>} />
       <Route path="/customers" element={<Protected tab="customers"><Customers /></Protected>} />
+      <Route path="/customers/:id" element={<Protected tab="customers"><Customers /></Protected>} />
       <Route path="/reports" element={<Protected tab="reports"><Reports /></Protected>} />
       <Route path="/payments" element={<Protected tab="payments"><Payments /></Protected>} />
       <Route path="/finance" element={<Protected tab="finance"><Finance /></Protected>} />
