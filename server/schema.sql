@@ -403,3 +403,17 @@ CREATE TABLE IF NOT EXISTS reseller_payments (
   recorded_by INTEGER REFERENCES users(id),
   created_at TIMESTAMPTZ DEFAULT now()
 );
+
+-- Reseller order line items (POS-style: qty, unit price, per-item discount).
+ALTER TABLE reseller_orders ADD COLUMN IF NOT EXISTS order_discount NUMERIC(12,2) NOT NULL DEFAULT 0;
+ALTER TABLE reseller_orders ADD COLUMN IF NOT EXISTS discount_note TEXT;
+CREATE TABLE IF NOT EXISTS reseller_order_items (
+  id SERIAL PRIMARY KEY,
+  order_id INTEGER REFERENCES reseller_orders(id) ON DELETE CASCADE,
+  description TEXT,
+  quantity INTEGER NOT NULL DEFAULT 0,
+  unit_price NUMERIC(12,2) NOT NULL DEFAULT 0,
+  discount NUMERIC(12,2) NOT NULL DEFAULT 0,
+  line_total NUMERIC(12,2) NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ DEFAULT now()
+);

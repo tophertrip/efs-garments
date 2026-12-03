@@ -792,6 +792,67 @@ app.delete('/api/customer-types', auth, admin, wrap(async (req, res) => {
 // ---------------------------------------------------------------------------
 const RESELLER_ORDER_STATUSES = ['pending', 'fulfilled', 'cancelled'];
 
+// Normalize POS-style line items and compute order roll-ups (subtotal, qty, total).
+function normalizeResellerOrder(body) {
+  const order_discount = Math.max(0, Number(body.order_discount) || 0);
+  const items = (Array.isArray(body.items) ? body.items : [])
+    .map((it) => {
+      const quantity = Math.max(0, Number(it.quantity) || 0);
+      const unit_price = Math.max(0, Number(it.unit_price) || 0);
+      const discount = Math.max(0, Number(it.discount) || 0);
+      return { description: (it.description || '').toString().trim() || null, quantity, unit_price, discount,
+               line_total: Math.max(0, quantity * unit_price - discount) };
+    })
+    .filter((it) => it.description || it.quantity || it.unit_price);
+  if (items.length) {
+    const subtotal = items.reduce((a, it) => a + it.quantity * it.unit_price, 0);
+    const lineDisc = items.reduce((a, it) => a + it.discount, 0);
+    return {
+      items,
+      quantity: items.reduce((a, it) => a + it.quantity, 0),
+      total_amount: Math.max(0, subtotal - lineDisc - order_discount),
+      order_discount,
+    };
+  }
+  // No items supplied — fall back to the flat quantity/total fields (legacy path).
+  return {
+    items: [],
+    quantity: Number(body.quantity) || 0,
+    total_amount: Math.max(0, (Number(body.total_amount) || 0) - order_discount),
+    order_discount,
+  };
+}
+
+async function writeResellerItems(client, orderId, items) {
+  await client.query('DELETE FROM reseller_order_items WHERE order_id = $1', [orderId]);
+  for (const it of items) {
+    await client.query(
+      `INSERT INTO reseller_order_items (order_id, description, quantity, unit_price, discount, line_total)
+       VALUES ($1,$2,$3,$4,$5,$6)`,
+      [orderId, it.description, it.quantity, it.unit_price, it.discount, it.line_total]
+    );
+  }
+}
+
+async function getResellerOrderFull(id) {
+  const o = await get(`
+    SELECT o.*, r.name AS reseller_name, r.company AS reseller_company
+    FROM reseller_orders o JOIN resellers r ON r.id = o.reseller_id WHERE o.id = ?
+  `, [id]);
+  if (!o) return null;
+  o.items = await query(`
+    SELECT id, description, quantity, unit_price::float AS unit_price, discount::float AS discount, line_total::float AS line_total
+    FROM reseller_order_items WHERE order_id = ? ORDER BY id
+  `, [id]);
+  o.payments = await query(`
+    SELECT p.*, u.name AS recorded_by_name FROM reseller_payments p
+    LEFT JOIN users u ON u.id = p.recorded_by WHERE p.order_id = ? ORDER BY p.paid_on DESC NULLS LAST, p.id DESC
+  `, [id]);
+  o.total_paid = o.payments.reduce((a, p) => a + Number(p.amount || 0), 0);
+  o.balance = (Number(o.total_amount) || 0) - o.total_paid;
+  return o;
+}
+
 // Directory list — each reseller with order/sales/paid/balance roll-ups.
 app.get('/api/resellers', auth, wrap(async (req, res) => {
   const rows = await query(`
@@ -864,43 +925,64 @@ app.get('/api/reseller-orders', auth, wrap(async (req, res) => {
 
 // Single order with its payments.
 app.get('/api/reseller-orders/:id', auth, wrap(async (req, res) => {
-  const o = await get(`
-    SELECT o.*, r.name AS reseller_name, r.company AS reseller_company
-    FROM reseller_orders o JOIN resellers r ON r.id = o.reseller_id WHERE o.id = ?
-  `, [req.params.id]);
+  const o = await getResellerOrderFull(req.params.id);
   if (!o) return res.status(404).json({ error: 'Order not found' });
-  o.payments = await query(`
-    SELECT p.*, u.name AS recorded_by_name FROM reseller_payments p
-    LEFT JOIN users u ON u.id = p.recorded_by WHERE p.order_id = ? ORDER BY p.paid_on DESC NULLS LAST, p.id DESC
-  `, [req.params.id]);
-  o.total_paid = o.payments.reduce((a, p) => a + Number(p.amount || 0), 0);
-  o.balance = (Number(o.total_amount) || 0) - o.total_paid;
   res.json(o);
 }));
 
 app.post('/api/reseller-orders', auth, wrap(async (req, res) => {
-  const { reseller_id, order_date, description, quantity, total_amount, status, notes } = req.body;
+  const { reseller_id, order_date, description, status, notes, discount_note } = req.body;
   if (!reseller_id) return res.status(400).json({ error: 'Reseller is required' });
-  const inserted = await run(`
-    INSERT INTO reseller_orders (reseller_id, order_date, description, quantity, total_amount, status, notes)
-    VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *
-  `, [reseller_id, order_date || null, description || null, Number(quantity) || 0,
-      Number(total_amount) || 0, RESELLER_ORDER_STATUSES.includes(status) ? status : 'pending', notes || null]);
-  res.status(201).json(inserted.rows[0]);
+  const norm = normalizeResellerOrder(req.body);
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const ins = await client.query(`
+      INSERT INTO reseller_orders (reseller_id, order_date, description, quantity, total_amount, order_discount, discount_note, status, notes)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id
+    `, [reseller_id, order_date || null, description || null, norm.quantity, norm.total_amount, norm.order_discount,
+        discount_note || null, RESELLER_ORDER_STATUSES.includes(status) ? status : 'pending', notes || null]);
+    if (norm.items.length) await writeResellerItems(client, ins.rows[0].id, norm.items);
+    await client.query('COMMIT');
+    res.status(201).json(await getResellerOrderFull(ins.rows[0].id));
+  } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
 }));
 
 app.put('/api/reseller-orders/:id', auth, wrap(async (req, res) => {
   const existing = await get('SELECT * FROM reseller_orders WHERE id = ?', [req.params.id]);
   if (!existing) return res.status(404).json({ error: 'Order not found' });
-  const m = { ...existing };
-  for (const f of ['reseller_id', 'order_date', 'description', 'quantity', 'total_amount', 'status', 'notes']) {
-    if (f in req.body) m[f] = req.body[f];
+  const pick = (f) => (f in req.body ? req.body[f] : existing[f]);
+  const reseller_id = pick('reseller_id');
+  const order_date = pick('order_date');
+  const description = pick('description');
+  const notes = pick('notes');
+  const discount_note = pick('discount_note');
+  const status = RESELLER_ORDER_STATUSES.includes(pick('status')) ? pick('status') : 'pending';
+
+  // When an items[] array is sent, recompute roll-ups + rewrite items; otherwise keep the flat totals.
+  let quantity, total_amount, order_discount, rewriteItems = false, items = [];
+  if ('items' in req.body) {
+    const norm = normalizeResellerOrder(req.body);
+    ({ quantity, total_amount, order_discount, items } = norm);
+    rewriteItems = true;
+  } else {
+    quantity = 'quantity' in req.body ? Number(req.body.quantity) || 0 : existing.quantity;
+    total_amount = 'total_amount' in req.body ? Number(req.body.total_amount) || 0 : existing.total_amount;
+    order_discount = 'order_discount' in req.body ? Number(req.body.order_discount) || 0 : existing.order_discount;
   }
-  await run(`
-    UPDATE reseller_orders SET reseller_id=?, order_date=?, description=?, quantity=?, total_amount=?, status=?, notes=? WHERE id=?
-  `, [m.reseller_id, m.order_date || null, m.description || null, Number(m.quantity) || 0, Number(m.total_amount) || 0,
-      RESELLER_ORDER_STATUSES.includes(m.status) ? m.status : 'pending', m.notes || null, req.params.id]);
-  res.json(await get('SELECT * FROM reseller_orders WHERE id = ?', [req.params.id]));
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(`
+      UPDATE reseller_orders SET reseller_id=$1, order_date=$2, description=$3, quantity=$4, total_amount=$5,
+             order_discount=$6, discount_note=$7, status=$8, notes=$9 WHERE id=$10
+    `, [reseller_id, order_date || null, description || null, Number(quantity) || 0, Number(total_amount) || 0,
+        Number(order_discount) || 0, discount_note || null, status, notes || null, req.params.id]);
+    if (rewriteItems) await writeResellerItems(client, req.params.id, items);
+    await client.query('COMMIT');
+    res.json(await getResellerOrderFull(req.params.id));
+  } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
 }));
 
 app.delete('/api/reseller-orders/:id', auth, admin, wrap(async (req, res) => {

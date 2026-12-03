@@ -113,30 +113,62 @@ function ResellerModal({ reseller, areas, onClose, onSaved }) {
 // ---------------------------------------------------------------------------
 // Order add / edit modal
 // ---------------------------------------------------------------------------
+const blankItem = () => ({ description: '', quantity: 1, unit_price: '', discount: 0 });
+
 function OrderModal({ order, resellers, defaultResellerId, onClose, onSaved }) {
   const editing = Boolean(order);
   const [form, setForm] = useState(() => ({
     reseller_id: order?.reseller_id || defaultResellerId || '',
     order_date: order?.order_date || new Date().toISOString().slice(0, 10),
-    description: order?.description || '',
-    quantity: order?.quantity ?? '',
-    total_amount: order?.total_amount ?? '',
     status: order?.status || 'pending',
     notes: order?.notes || '',
+    discount_note: order?.discount_note || '',
   }));
+  const [orderDiscount, setOrderDiscount] = useState(order?.order_discount ?? 0);
+  const [items, setItems] = useState([blankItem()]);
+  const [loadingItems, setLoadingItems] = useState(editing);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  // Load the full order (with items) when editing.
+  useEffect(() => {
+    if (!editing) return;
+    api.get(`/reseller-orders/${order.id}`).then((full) => {
+      setForm((f) => ({ ...f, reseller_id: full.reseller_id, order_date: full.order_date || f.order_date,
+        status: full.status, notes: full.notes || '', discount_note: full.discount_note || '' }));
+      setOrderDiscount(full.order_discount || 0);
+      if (full.items?.length) {
+        setItems(full.items.map((it) => ({ description: it.description || '', quantity: it.quantity, unit_price: it.unit_price, discount: it.discount })));
+      } else if (Number(full.total_amount) > 0) {
+        // Legacy order with no line items — seed one row so the total is preserved.
+        const q = Number(full.quantity) || 1;
+        setItems([{ description: full.description || '', quantity: q, unit_price: +(Number(full.total_amount) / q).toFixed(2), discount: 0 }]);
+      }
+      setLoadingItems(false);
+    }).catch((e) => { setError(e.message); setLoadingItems(false); });
+  }, [editing, order?.id]);
+
+  const lineTotal = (it) => Math.max(0, (Number(it.quantity) || 0) * (Number(it.unit_price) || 0) - (Number(it.discount) || 0));
+  const subtotal = items.reduce((a, it) => a + (Number(it.quantity) || 0) * (Number(it.unit_price) || 0), 0);
+  const lineDisc = items.reduce((a, it) => a + (Number(it.discount) || 0), 0);
+  const total = Math.max(0, subtotal - lineDisc - (Number(orderDiscount) || 0));
+
+  const setItem = (i, field, val) => setItems((arr) => arr.map((it, idx) => (idx === i ? { ...it, [field]: val } : it)));
+  const addItem = () => setItems((arr) => [...arr, blankItem()]);
+  const removeItem = (i) => setItems((arr) => (arr.length > 1 ? arr.filter((_, idx) => idx !== i) : arr));
 
   async function submit(e) {
     e.preventDefault();
     if (!form.reseller_id) { setError('Please choose a reseller'); return; }
-    setBusy(true);
+    const clean = items.filter((it) => (it.description || '').trim() || Number(it.quantity) || Number(it.unit_price));
+    if (!clean.length) { setError('Add at least one item'); return; }
+    setBusy(true); setError('');
     try {
       const payload = {
         ...form,
         reseller_id: Number(form.reseller_id),
-        quantity: form.quantity === '' ? 0 : Number(form.quantity),
-        total_amount: form.total_amount === '' ? 0 : Number(form.total_amount),
+        order_discount: Number(orderDiscount) || 0,
+        items: clean.map((it) => ({ description: it.description, quantity: Number(it.quantity) || 0, unit_price: Number(it.unit_price) || 0, discount: Number(it.discount) || 0 })),
       };
       if (editing) await api.put(`/reseller-orders/${order.id}`, payload);
       else await api.post('/reseller-orders', payload);
@@ -145,16 +177,16 @@ function OrderModal({ order, resellers, defaultResellerId, onClose, onSaved }) {
   }
 
   return (
-    <Modal title={editing ? 'Edit Order' : 'New Reseller Order'} onClose={onClose}>
+    <Modal title={editing ? 'Edit Order' : 'New Reseller Order'} onClose={onClose} wide>
       <form onSubmit={submit} className="space-y-3">
         {error && <div className="bg-red-50 text-red-700 text-sm rounded-lg px-3 py-2">{error}</div>}
-        <Field label="Reseller" required>
-          <Select value={form.reseller_id} onChange={(e) => setForm({ ...form, reseller_id: e.target.value })}>
-            <option value="">— Select reseller —</option>
-            {resellers.map((r) => <option key={r.id} value={r.id}>{r.company ? `${r.company} — ${r.name}` : r.name}</option>)}
-          </Select>
-        </Field>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <Field label="Reseller" required>
+            <Select value={form.reseller_id} onChange={(e) => setForm({ ...form, reseller_id: e.target.value })}>
+              <option value="">— Select —</option>
+              {resellers.map((r) => <option key={r.id} value={r.id}>{r.company ? `${r.company} — ${r.name}` : r.name}</option>)}
+            </Select>
+          </Field>
           <Field label="Order date"><Input type="date" value={form.order_date || ''} onChange={(e) => setForm({ ...form, order_date: e.target.value })} /></Field>
           <Field label="Status">
             <Select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
@@ -162,12 +194,59 @@ function OrderModal({ order, resellers, defaultResellerId, onClose, onSaved }) {
             </Select>
           </Field>
         </div>
-        <Field label="Items / Description"><Textarea rows={2} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="e.g. 50 pcs round-neck tee, assorted sizes" /></Field>
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Quantity"><Input type="number" min="0" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} /></Field>
-          <Field label="Total amount (₱)"><Input type="number" step="0.01" min="0" value={form.total_amount} onChange={(e) => setForm({ ...form, total_amount: e.target.value })} /></Field>
+
+        {/* POS-style line-item editor with a per-item discount */}
+        <div>
+          <div className="flex items-center justify-between mb-1">
+            <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide">Items</div>
+            <Button type="button" variant="outline" className="py-1 px-2 text-xs" onClick={addItem}>+ Add item</Button>
+          </div>
+          {loadingItems ? <Spinner /> : (
+            <div className="space-y-2">
+              <div className="hidden sm:grid grid-cols-12 gap-2 text-[11px] uppercase tracking-wide text-gray-400 px-1">
+                <div className="col-span-5">Description</div>
+                <div className="col-span-2 text-right">Qty</div>
+                <div className="col-span-2 text-right">Unit ₱</div>
+                <div className="col-span-2 text-right">Disc ₱</div>
+                <div className="col-span-1 text-right">Total</div>
+              </div>
+              {items.map((it, i) => (
+                <div key={i} className="grid grid-cols-12 gap-2 items-center">
+                  <Input className="col-span-12 sm:col-span-5" placeholder="Item description" value={it.description} onChange={(e) => setItem(i, 'description', e.target.value)} />
+                  <Input className="col-span-3 sm:col-span-2 !text-right" type="number" min="0" placeholder="Qty" value={it.quantity} onChange={(e) => setItem(i, 'quantity', e.target.value)} />
+                  <Input className="col-span-3 sm:col-span-2 !text-right" type="number" min="0" step="0.01" placeholder="Unit" value={it.unit_price} onChange={(e) => setItem(i, 'unit_price', e.target.value)} />
+                  <Input className="col-span-3 sm:col-span-2 !text-right" type="number" min="0" step="0.01" placeholder="Disc" value={it.discount} onChange={(e) => setItem(i, 'discount', e.target.value)} />
+                  <div className="col-span-2 sm:col-span-1 text-right text-sm font-semibold text-navy whitespace-nowrap">{peso(lineTotal(it))}</div>
+                  <button type="button" onClick={() => removeItem(i)} title="Remove item"
+                    className="col-span-1 sm:hidden text-red-500 text-right">✕</button>
+                  {items.length > 1 && (
+                    <button type="button" onClick={() => removeItem(i)} title="Remove item"
+                      className="hidden sm:block col-span-12 text-right text-[11px] text-red-400 hover:text-red-600 -mt-1">remove</button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
-        <Field label="Notes"><Textarea rows={2} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></Field>
+
+        {/* Totals */}
+        <div className="flex justify-end">
+          <div className="w-full sm:w-72 text-sm space-y-1.5 bg-cloud rounded-xl p-3">
+            <div className="flex justify-between text-gray-600"><span>Subtotal</span><span>{peso(subtotal)}</span></div>
+            {lineDisc > 0 && <div className="flex justify-between text-gray-400 text-xs"><span>Line discounts</span><span>− {peso(lineDisc)}</span></div>}
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-gray-600">Order discount</span>
+              <input type="number" min="0" step="0.01" value={orderDiscount} onChange={(e) => setOrderDiscount(e.target.value)}
+                className="w-24 text-right border border-gray-200 rounded px-2 py-1" />
+            </div>
+            <div className="flex justify-between font-extrabold text-navy text-base border-t border-gray-200 pt-1"><span>Total</span><span>{peso(total)}</span></div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <Field label="Discount note (optional)"><Input value={form.discount_note} onChange={(e) => setForm({ ...form, discount_note: e.target.value })} placeholder="Reason for discount" /></Field>
+          <Field label="Order notes"><Input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></Field>
+        </div>
         <div className="flex justify-end gap-2"><Button variant="ghost" type="button" onClick={onClose}>Cancel</Button><Button variant="gold" disabled={busy}>Save</Button></div>
       </form>
     </Modal>
@@ -219,6 +298,36 @@ function OrderDetailModal({ orderId, isAdmin, onClose, onChanged, onEdit }) {
           {order.quantity ? <span className="text-gray-400">· {order.quantity} pcs</span> : null}
         </div>
         {order.description && <p className="text-sm text-gray-700 bg-cloud rounded-lg p-3 whitespace-pre-wrap">{order.description}</p>}
+
+        {order.items?.length > 0 && (
+          <div className="overflow-x-auto border border-gray-100 rounded-lg">
+            <table className="w-full text-sm">
+              <thead className="bg-cloud text-left text-gray-600">
+                <tr>
+                  <th className="px-3 py-2 font-semibold">Item</th>
+                  <th className="px-3 py-2 font-semibold text-right">Qty</th>
+                  <th className="px-3 py-2 font-semibold text-right">Unit</th>
+                  <th className="px-3 py-2 font-semibold text-right">Disc</th>
+                  <th className="px-3 py-2 font-semibold text-right">Total</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {order.items.map((it) => (
+                  <tr key={it.id}>
+                    <td className="px-3 py-2">{it.description || '—'}</td>
+                    <td className="px-3 py-2 text-right">{it.quantity}</td>
+                    <td className="px-3 py-2 text-right">{peso(it.unit_price)}</td>
+                    <td className="px-3 py-2 text-right text-red-500">{it.discount > 0 ? `− ${peso(it.discount)}` : '—'}</td>
+                    <td className="px-3 py-2 text-right font-semibold text-navy">{peso(it.line_total)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              {Number(order.order_discount) > 0 && (
+                <tfoot><tr className="text-gray-500"><td className="px-3 py-2" colSpan={4}>Order discount{order.discount_note ? ` — ${order.discount_note}` : ''}</td><td className="px-3 py-2 text-right text-red-500">− {peso(order.order_discount)}</td></tr></tfoot>
+              )}
+            </table>
+          </div>
+        )}
 
         <div className="grid grid-cols-3 gap-3">
           <div className="rounded-xl p-3 bg-cloud"><div className="text-xs text-gray-400 uppercase">Total</div><div className="text-lg font-bold text-navy">{peso(order.total_amount)}</div></div>
