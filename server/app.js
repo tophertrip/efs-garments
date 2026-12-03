@@ -1101,6 +1101,32 @@ app.get('/api/owner-dashboard', auth, admin, wrap(async (req, res) => {
     ORDER BY sales DESC
   `, [yearStart, yearEnd]);
 
+  // Sales by customer REGION — this year, ranked (top regions first). Revenue counts Confirmed+ orders only.
+  const byRegion = await query(`
+    SELECT COALESCE(NULLIF(TRIM(c.region), ''), 'Unspecified') AS region,
+           COUNT(*)::int AS projects,
+           COALESCE(SUM(p.total_amount) FILTER (WHERE p.status NOT IN ('inquiry','quotation')),0)::float AS sales,
+           COALESCE(SUM(p.quantity),0)::int AS pieces
+    FROM projects p
+    LEFT JOIN customers c ON c.id = p.customer_id
+    WHERE p.created_at::date >= ?::date AND p.created_at::date <= ?::date
+    GROUP BY region
+    ORDER BY sales DESC, projects DESC
+  `, [yearStart, yearEnd]);
+
+  // Sales by customer TYPE — this year (shown as a percentage share). Revenue counts Confirmed+ orders only.
+  const byType = await query(`
+    SELECT COALESCE(NULLIF(TRIM(c.type), ''), 'Untyped') AS type,
+           COUNT(*)::int AS projects,
+           COALESCE(SUM(p.total_amount) FILTER (WHERE p.status NOT IN ('inquiry','quotation')),0)::float AS sales,
+           COALESCE(SUM(p.quantity),0)::int AS pieces
+    FROM projects p
+    LEFT JOIN customers c ON c.id = p.customer_id
+    WHERE p.created_at::date >= ?::date AND p.created_at::date <= ?::date
+    GROUP BY type
+    ORDER BY sales DESC, projects DESC
+  `, [yearStart, yearEnd]);
+
   // POS / store sales summary (total, today, this month, by store).
   const ymd = new Date().toISOString().slice(0, 10);
   const ym = ymd.slice(0, 7);
@@ -1132,6 +1158,8 @@ app.get('/api/owner-dashboard', auth, admin, wrap(async (req, res) => {
     pos,
     monthly,
     byCategory,
+    byRegion,
+    byType,
   });
 }));
 

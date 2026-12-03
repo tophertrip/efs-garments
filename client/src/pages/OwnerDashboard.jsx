@@ -89,6 +89,32 @@ function CategoryPie({ data, format }) {
   );
 }
 
+// Horizontal ranked bars (e.g. top regions by sales).
+function RankedBars({ data, format }) {
+  const rows = (data || []).filter((d) => d.value > 0);
+  if (!rows.length) return <p className="text-gray-400 text-sm">No sales yet.</p>;
+  const max = Math.max(1, ...rows.map((d) => d.value));
+  const total = rows.reduce((a, d) => a + d.value, 0);
+  return (
+    <div className="space-y-2.5">
+      {rows.map((d, i) => (
+        <div key={d.label}>
+          <div className="flex justify-between text-sm mb-0.5">
+            <span className="text-gray-700 font-medium">
+              <span className="text-gray-400 mr-1">{i + 1}.</span>{d.label}
+            </span>
+            <span className="text-gray-500 whitespace-nowrap">{format(d.value)} · {Math.round((d.value / total) * 100)}%</span>
+          </div>
+          <div className="h-2.5 rounded-full bg-gray-100 overflow-hidden">
+            <div className="h-full rounded-full bg-gradient-to-r from-navy to-navy-light"
+              style={{ width: `${Math.max((d.value / max) * 100, 2)}%` }} />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export default function OwnerDashboard() {
   const { label: catLabel } = useCategories();
   const [data, setData] = useState(null);
@@ -107,6 +133,10 @@ export default function OwnerDashboard() {
   const collectedTotal = summary.collectedTotal ?? (summary.totalCollected + (pos?.total || 0));
   const pieData = (data.byCategory || []).map((c, i) => ({
     label: catLabel(c.category), value: c.sales, color: PIE_COLORS[i % PIE_COLORS.length],
+  }));
+  const regionData = (data.byRegion || []).map((r) => ({ label: r.region, value: r.sales }));
+  const typeData = (data.byType || []).map((t, i) => ({
+    label: t.type, value: t.sales, color: PIE_COLORS[i % PIE_COLORS.length],
   }));
 
   return (
@@ -178,6 +208,14 @@ export default function OwnerDashboard() {
         <ChartCard title={`Sales by Product Category — ${year}`}>
           <CategoryPie data={pieData} format={peso} />
         </ChartCard>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <ChartCard title={`Top Regions by Sales — ${year}`}>
+            <RankedBars data={regionData} format={peso} />
+          </ChartCard>
+          <ChartCard title={`Customer Types — Sales Share — ${year}`}>
+            <CategoryPie data={typeData} format={peso} />
+          </ChartCard>
+        </div>
       </div>
     </div>
   );
