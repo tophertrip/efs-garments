@@ -7,6 +7,7 @@ import Dashboard from './pages/Dashboard';
 import TeamView from './pages/TeamView';
 import ProjectsList from './pages/ProjectsList';
 import ProjectDetail from './pages/ProjectDetail';
+import SOA from './pages/SOA';
 import Customers from './pages/Customers';
 import Tasks from './pages/Tasks';
 import Reports from './pages/Reports';
@@ -43,6 +44,7 @@ export default function App() {
       <Route path="/dashboard" element={<Protected tab="dashboard"><Dashboard /></Protected>} />
       <Route path="/projects" element={<Protected tab="projects"><ProjectsList /></Protected>} />
       <Route path="/projects/:id" element={<Protected><ProjectDetail /></Protected>} />
+      <Route path="/projects/:id/soa" element={<Protected><SOA /></Protected>} />
       <Route path="/calendar" element={<Protected tab="calendar"><CalendarPage /></Protected>} />
       <Route path="/customers" element={<Protected tab="customers"><Customers /></Protected>} />
       <Route path="/customers/:id" element={<Protected tab="customers"><Customers /></Protected>} />

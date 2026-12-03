@@ -238,7 +238,7 @@ async function getPriceRoles() {
 async function getProjectFull(id) {
   const project = await get(`
     SELECT p.*, c.name AS customer_name, c.contact AS customer_contact,
-           c.messenger_name AS customer_messenger
+           c.messenger_name AS customer_messenger, c.company AS customer_company
     FROM projects p
     LEFT JOIN customers c ON c.id = p.customer_id
     WHERE p.id = ?
