@@ -1351,6 +1351,21 @@ app.get('/api/owner-dashboard', auth, admin, wrap(async (req, res) => {
   ]);
   const pos = { total: posTot.total, count: posTot.count, today: posToday.total, todayCount: posToday.count, thisMonth: posMonth.total, byStore: posByStore };
 
+  // Reseller collections — payments received on non-cancelled reseller orders.
+  const resellerAgg = await get(`
+    SELECT COALESCE((SELECT SUM(p.amount) FROM reseller_payments p
+                     JOIN reseller_orders o ON o.id = p.order_id
+                     WHERE o.status <> 'cancelled'), 0)::float AS collected,
+           COALESCE((SELECT SUM(total_amount) FROM reseller_orders WHERE status <> 'cancelled'), 0)::float AS sales,
+           (SELECT COUNT(*)::int FROM reseller_orders WHERE status <> 'cancelled') AS orders
+  `);
+  const resellers = {
+    collected: resellerAgg.collected,
+    sales: resellerAgg.sales,
+    orders: resellerAgg.orders,
+    outstanding: (resellerAgg.sales || 0) - (resellerAgg.collected || 0),
+  };
+
   res.json({
     year,
     summary: {
@@ -1363,12 +1378,14 @@ app.get('/api/owner-dashboard', auth, admin, wrap(async (req, res) => {
       projectsMonth: cur.projects,
       piecesYear: sum('pieces'),
       piecesMonth: cur.pieces,
-      // Combined collected sales across project payments + POS store sales.
+      // Combined collected sales across project payments + POS store sales + reseller payments.
       collectedProjects: totalCollected,
       collectedPos: pos.total,
-      collectedTotal: totalCollected + pos.total,
+      collectedResellers: resellers.collected,
+      collectedTotal: totalCollected + pos.total + resellers.collected,
     },
     pos,
+    resellers,
     monthly,
     byCategory,
     byRegion,

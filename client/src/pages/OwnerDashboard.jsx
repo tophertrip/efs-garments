@@ -127,10 +127,11 @@ export default function OwnerDashboard() {
   if (loading) return <Spinner />;
   if (!data) return <div className="text-gray-400 py-12 text-center">Could not load owner dashboard.</div>;
 
-  const { summary, monthly, year, pos } = data;
+  const { summary, monthly, year, pos, resellers } = data;
   const currentMonth = new Date().getMonth() + 1;
   const num = (n) => Number(n || 0).toLocaleString();
-  const collectedTotal = summary.collectedTotal ?? (summary.totalCollected + (pos?.total || 0));
+  const resellerCollected = summary.collectedResellers ?? (resellers?.collected || 0);
+  const collectedTotal = summary.collectedTotal ?? (summary.totalCollected + (pos?.total || 0) + resellerCollected);
   const pieData = (data.byCategory || []).map((c, i) => ({
     label: catLabel(c.category), value: c.sales, color: PIE_COLORS[i % PIE_COLORS.length],
   }));
@@ -148,11 +149,12 @@ export default function OwnerDashboard() {
 
       {/* Total collected sales — projects + POS */}
       <div className="mb-6 rounded-2xl p-6 bg-gradient-to-br from-navy to-navy-light text-white">
-        <div className="text-sm font-medium opacity-80">Total Collected Sales · Projects + POS</div>
+        <div className="text-sm font-medium opacity-80">Total Collected Sales · Projects + POS + Resellers</div>
         <div className="text-4xl font-extrabold mt-1">{peso(collectedTotal)}</div>
         <div className="mt-3 flex flex-wrap gap-x-8 gap-y-2 text-sm">
           <span className="opacity-90">🧾 Project Payments: <b className="font-bold">{peso(summary.totalCollected)}</b></span>
           <span className="opacity-90">🛒 POS Store Sales: <b className="font-bold">{peso(pos?.total || 0)}</b></span>
+          <span className="opacity-90">🤝 Reseller Payments: <b className="font-bold">{peso(resellerCollected)}</b></span>
         </div>
       </div>
 
