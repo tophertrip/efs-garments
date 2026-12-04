@@ -501,3 +501,8 @@ ALTER TABLE inventory_txns ADD COLUMN IF NOT EXISTS reason TEXT;
 -- below the design-file link).
 -- ---------------------------------------------------------------------------
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS mockup_url TEXT;
+
+-- ---------------------------------------------------------------------------
+-- Optional Google Drive receipt link on a reseller payment.
+-- ---------------------------------------------------------------------------
+ALTER TABLE reseller_payments ADD COLUMN IF NOT EXISTS receipt_url TEXT;

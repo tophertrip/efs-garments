@@ -4,6 +4,14 @@ import { useAuth } from '../auth';
 import { peso, fmtDate, PAYMENT_METHODS, PAYMENT_METHOD_LABEL } from '../constants';
 import { Card, Spinner, Button, Modal, Field, Input, Textarea, Select, Empty, ConfirmDialog } from '../components';
 
+// Receipt links must point to Google Drive.
+function isDriveUrl(u) {
+  try {
+    const h = new URL(u).hostname.toLowerCase();
+    return h === 'drive.google.com' || h === 'docs.google.com';
+  } catch { return false; }
+}
+
 // Region ordering (natural, matching the Customers module) + non-geographic options.
 const REGION_ORDER = [
   'Region 1', 'Region 2', 'Region 3', 'Region 4', 'Region 5', 'Region 6',
@@ -335,7 +343,7 @@ function OrderModal({ order, resellers, defaultResellerId, onClose, onSaved }) {
 function OrderDetailModal({ orderId, isAdmin, onClose, onChanged, onEdit }) {
   const [order, setOrder] = useState(null);
   const [adding, setAdding] = useState(false);
-  const [pay, setPay] = useState({ amount: '', method: 'cash', reference: '', paid_on: new Date().toISOString().slice(0, 10) });
+  const [pay, setPay] = useState({ amount: '', method: 'cash', reference: '', receipt_url: '', paid_on: new Date().toISOString().slice(0, 10) });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [confirmDel, setConfirmDel] = useState(false);
@@ -348,10 +356,12 @@ function OrderDetailModal({ orderId, isAdmin, onClose, onChanged, onEdit }) {
   async function addPayment(e) {
     e.preventDefault();
     if (!pay.amount || Number(pay.amount) <= 0) { setError('Enter a positive amount'); return; }
+    const receipt = (pay.receipt_url || '').trim();
+    if (receipt && !isDriveUrl(receipt)) { setError('Receipt link must be a Google Drive link (drive.google.com or docs.google.com).'); return; }
     setBusy(true); setError('');
     try {
-      await api.post(`/reseller-orders/${orderId}/payments`, { ...pay, amount: Number(pay.amount) });
-      setAdding(false); setPay({ amount: '', method: 'cash', reference: '', paid_on: new Date().toISOString().slice(0, 10) });
+      await api.post(`/reseller-orders/${orderId}/payments`, { ...pay, receipt_url: receipt, amount: Number(pay.amount) });
+      setAdding(false); setPay({ amount: '', method: 'cash', reference: '', receipt_url: '', paid_on: new Date().toISOString().slice(0, 10) });
       await load(); onChanged?.();
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   }
@@ -435,6 +445,11 @@ function OrderDetailModal({ orderId, isAdmin, onClose, onChanged, onEdit }) {
                 </Select>
               </Field>
               <Field label="Reference"><Input value={pay.reference} onChange={(e) => setPay({ ...pay, reference: e.target.value })} /></Field>
+              <div className="col-span-2">
+                <Field label="Receipt link (Google Drive only)">
+                  <Input type="url" value={pay.receipt_url} onChange={(e) => setPay({ ...pay, receipt_url: e.target.value })} placeholder="https://drive.google.com/…" />
+                </Field>
+              </div>
               <div className="col-span-2 flex justify-end gap-2">
                 <Button type="button" variant="ghost" onClick={() => setAdding(false)}>Cancel</Button>
                 <Button variant="gold" disabled={busy}>Save Payment</Button>
@@ -451,6 +466,7 @@ function OrderDetailModal({ orderId, isAdmin, onClose, onChanged, onEdit }) {
                     <span className="font-semibold text-emerald-700">{peso(p.amount)}</span>
                     <span className="text-gray-500"> · {PAYMENT_METHOD_LABEL[p.method] || p.method}</span>
                     {p.reference && <span className="text-gray-400"> · {p.reference}</span>}
+                    {p.receipt_url && <a href={p.receipt_url} target="_blank" rel="noreferrer" className="text-navy font-medium hover:underline ml-1">· 🧾 Receipt</a>}
                   </div>
                   <span className="text-xs text-gray-400">{fmtDate(p.paid_on)}{p.recorded_by_name ? ` · ${p.recorded_by_name}` : ''}</span>
                 </li>

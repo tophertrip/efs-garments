@@ -1086,16 +1086,26 @@ app.delete('/api/reseller-orders/:id', auth, admin, wrap(async (req, res) => {
 }));
 
 // Record a payment against a reseller order.
+// Receipt links must point to Google Drive (drive.google.com / docs.google.com).
+function isDriveUrl(u) {
+  try {
+    const h = new URL(u).hostname.toLowerCase();
+    return h === 'drive.google.com' || h === 'docs.google.com';
+  } catch { return false; }
+}
+
 app.post('/api/reseller-orders/:id/payments', auth, wrap(async (req, res) => {
   const order = await get('SELECT id FROM reseller_orders WHERE id = ?', [req.params.id]);
   if (!order) return res.status(404).json({ error: 'Order not found' });
   const amount = Number(req.body.amount);
   if (!amount || amount <= 0) return res.status(400).json({ error: 'A positive amount is required' });
+  const receiptUrl = (req.body.receipt_url || '').trim() || null;
+  if (receiptUrl && !isDriveUrl(receiptUrl)) return res.status(400).json({ error: 'Receipt link must be a Google Drive link (drive.google.com or docs.google.com).' });
   const inserted = await run(`
-    INSERT INTO reseller_payments (order_id, amount, method, reference, paid_on, recorded_by)
-    VALUES (?, ?, ?, ?, ?, ?) RETURNING *
+    INSERT INTO reseller_payments (order_id, amount, method, reference, paid_on, recorded_by, receipt_url)
+    VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *
   `, [req.params.id, amount, req.body.method || 'cash', req.body.reference || null,
-      req.body.paid_on || null, req.user?.id || null]);
+      req.body.paid_on || null, req.user?.id || null, receiptUrl]);
   res.status(201).json(inserted.rows[0]);
 }));
 
