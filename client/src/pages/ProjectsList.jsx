@@ -10,6 +10,23 @@ import { Card, Spinner, Button, StageBadge, CategoryBadge, PriorityBadge, DaysLe
 import ProjectForm from '../ProjectForm';
 import CategoryManager from '../CategoryManager';
 
+// Small thumbnail of the project's sample/mockup photo for the list. Falls
+// back to a placeholder when there's no photo or the link isn't a direct image.
+function Thumb({ url }) {
+  const [broken, setBroken] = useState(false);
+  if (url && !broken) {
+    return (
+      <img src={url} alt="" loading="lazy" onError={() => setBroken(true)}
+           className="h-10 w-10 rounded-md object-cover border border-gray-200 bg-cloud" />
+    );
+  }
+  return (
+    <div className="h-10 w-10 rounded-md border border-gray-200 bg-cloud flex items-center justify-center text-gray-300 text-base">
+      🖼️
+    </div>
+  );
+}
+
 export default function ProjectsList() {
   const { categories, label: catLabel, reload: reloadCategories } = useCategories();
   const { user, isAdmin } = useAuth();
@@ -84,6 +101,7 @@ export default function ProjectsList() {
   // Clickable, sortable columns. `num` = numeric sort (defaults to descending first).
   const COLUMNS = [
     { label: 'Job Order', key: 'job_order_number' },
+    { label: 'Preview', key: 'preview', noSort: true },
     { label: 'Project Name', key: 'project_name' },
     { label: 'Category', key: 'category' },
     { label: 'Qty', key: 'quantity', num: true },
@@ -195,6 +213,9 @@ export default function ProjectsList() {
               <thead className="bg-navy text-white text-left">
                 <tr>
                   {COLUMNS.map((c) => {
+                    if (c.noSort) {
+                      return <th key={c.key} className="px-4 py-3 font-semibold whitespace-nowrap select-none">{c.label}</th>;
+                    }
                     const active = sort.key === c.key;
                     return (
                       <th
@@ -219,6 +240,7 @@ export default function ProjectsList() {
                 {sortedProjects.map((p) => (
                   <tr key={p.id} className="hover:bg-cloud cursor-pointer" onClick={() => navigate(`/projects/${p.id}`)}>
                     <td className="px-4 py-3 font-bold text-navy whitespace-nowrap">{p.job_order_number}</td>
+                    <td className="px-4 py-3"><Thumb url={p.mockup_url} /></td>
                     <td className="px-4 py-3">{p.project_name || <span className="text-gray-400">—</span>}</td>
                     <td className="px-4 py-3"><CategoryBadge category={p.category} /></td>
                     <td className="px-4 py-3">{p.quantity}</td>
