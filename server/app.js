@@ -1952,13 +1952,23 @@ app.get('/api/inventory/low-stock', auth, wrap(async (req, res) => {
   res.json({ count: low.length, outOfStock: low.filter((i) => i.total <= 0).length, items: low });
 }));
 
+// A sellable item (finished good / uniform) carries an SRP; the SRP is only
+// kept when the item is marked sellable.
+function invSrpSellable(body, fallback = {}) {
+  const sellable = 'sellable' in body ? !!body.sellable : !!fallback.sellable;
+  const srpRaw = 'srp' in body ? body.srp : fallback.srp;
+  const srp = sellable && srpRaw !== '' && srpRaw != null ? Number(srpRaw) : null;
+  return { sellable, srp };
+}
+
 app.post('/api/inventory/items', auth, invManage, wrap(async (req, res) => {
   const { name, category, tracks_size, unit, low_stock_threshold } = req.body;
   if (!name || !category) return res.status(400).json({ error: 'Name and category are required' });
+  const { sellable, srp } = invSrpSellable(req.body);
   const r = await run(`
-    INSERT INTO inventory_items (name, category, tracks_size, unit, low_stock_threshold)
-    VALUES (?, ?, ?, ?, ?) RETURNING *
-  `, [name.trim(), category, !!tracks_size, unit || 'pcs', Number(low_stock_threshold) || 10]);
+    INSERT INTO inventory_items (name, category, tracks_size, unit, low_stock_threshold, srp, sellable)
+    VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *
+  `, [name.trim(), category, !!tracks_size, unit || 'pcs', Number(low_stock_threshold) || 10, srp, sellable]);
   res.status(201).json(r.rows[0]);
 }));
 
@@ -1967,8 +1977,9 @@ app.put('/api/inventory/items/:id', auth, invManage, wrap(async (req, res) => {
   if (!existing) return res.status(404).json({ error: 'Item not found' });
   const m = { ...existing };
   for (const f of ['name', 'category', 'tracks_size', 'unit', 'low_stock_threshold']) if (f in req.body) m[f] = req.body[f];
-  await run('UPDATE inventory_items SET name=?, category=?, tracks_size=?, unit=?, low_stock_threshold=? WHERE id=?',
-    [m.name, m.category, !!m.tracks_size, m.unit || 'pcs', Number(m.low_stock_threshold) || 10, req.params.id]);
+  const { sellable, srp } = invSrpSellable(req.body, existing);
+  await run('UPDATE inventory_items SET name=?, category=?, tracks_size=?, unit=?, low_stock_threshold=?, srp=?, sellable=? WHERE id=?',
+    [m.name, m.category, !!m.tracks_size, m.unit || 'pcs', Number(m.low_stock_threshold) || 10, srp, sellable, req.params.id]);
   res.json(await get('SELECT * FROM inventory_items WHERE id = ?', [req.params.id]));
 }));
 
@@ -1994,6 +2005,58 @@ app.get('/api/inventory/summary', auth, wrap(async (req, res) => {
     return { ...it, sizes, total };
   });
   res.json(out);
+}));
+
+// Stock valuation + cost/retail summary (weighted-average costing).
+//  - cost value   = on-hand x weighted-average purchase cost
+//  - retail value = on-hand x SRP   (sellable finished goods only)
+app.get('/api/inventory/valuation', auth, wrap(async (req, res) => {
+  const items = await query('SELECT * FROM inventory_items ORDER BY category, name');
+  const onHandRows = await query(`
+    SELECT item_id, SUM(CASE WHEN type = 'in' THEN qty ELSE -qty END)::int AS on_hand
+    FROM inventory_txns GROUP BY item_id
+  `);
+  // Weighted-average cost per item from costed purchases (IN with a unit_cost).
+  const costRows = await query(`
+    SELECT item_id, SUM(qty * unit_cost)::float AS cost_sum, SUM(qty)::int AS in_qty
+    FROM inventory_txns WHERE type = 'in' AND unit_cost IS NOT NULL GROUP BY item_id
+  `);
+  const onHand = {}; onHandRows.forEach((r) => { onHand[r.item_id] = r.on_hand; });
+  const wac = {}; costRows.forEach((r) => { wac[r.item_id] = r.in_qty > 0 ? r.cost_sum / r.in_qty : 0; });
+
+  const rows = items.map((it) => {
+    const qty = Math.max(0, onHand[it.id] || 0);
+    const avgCost = wac[it.id] || 0;
+    const costValue = +(qty * avgCost).toFixed(2);
+    const srp = it.srp != null ? Number(it.srp) : null;
+    const retailValue = it.sellable && srp != null ? +(qty * srp).toFixed(2) : null;
+    return {
+      id: it.id, name: it.name, category: it.category, unit: it.unit,
+      sellable: it.sellable, on_hand: qty, avg_cost: +avgCost.toFixed(2),
+      cost_value: costValue, srp, retail_value: retailValue,
+      margin: retailValue != null ? +(retailValue - costValue).toFixed(2) : null,
+    };
+  });
+
+  // Totals by category + overall.
+  const byCategory = {};
+  let totalCost = 0, uniformsRetail = 0, uniformsCost = 0;
+  rows.forEach((r) => {
+    const c = (byCategory[r.category] = byCategory[r.category] || { category: r.category, cost_value: 0, items: 0, on_hand: 0 });
+    c.cost_value += r.cost_value; c.items += 1; c.on_hand += r.on_hand;
+    totalCost += r.cost_value;
+    if (r.retail_value != null) { uniformsRetail += r.retail_value; uniformsCost += r.cost_value; }
+  });
+  res.json({
+    items: rows,
+    byCategory: Object.values(byCategory).map((c) => ({ ...c, cost_value: +c.cost_value.toFixed(2) })).sort((a, b) => b.cost_value - a.cost_value),
+    totals: {
+      cost_value: +totalCost.toFixed(2),
+      uniforms_retail_value: +uniformsRetail.toFixed(2),
+      uniforms_cost_value: +uniformsCost.toFixed(2),
+      uniforms_margin: +(uniformsRetail - uniformsCost).toFixed(2),
+    },
+  });
 }));
 
 // Transaction history (filters: from, to, item_id, type, category).
@@ -2028,11 +2091,13 @@ app.post('/api/inventory/txns', auth, wrap(async (req, res) => {
   if (!['in', 'out'].includes(type)) return res.status(400).json({ error: 'Type must be in or out' });
   const item = await get('SELECT * FROM inventory_items WHERE id = ?', [item_id]);
   if (!item) return res.status(404).json({ error: 'Item not found' });
+  // Unit cost is only meaningful on a purchase (IN); it feeds weighted-average costing.
+  const unitCost = type === 'in' && req.body.unit_cost !== '' && req.body.unit_cost != null ? Number(req.body.unit_cost) : null;
   const today = new Date().toISOString().slice(0, 10);
   const r = await run(`
-    INSERT INTO inventory_txns (item_id, size, qty, type, supplier, project_id, notes, txn_date, recorded_by)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
-  `, [item_id, item.tracks_size ? (size || null) : null, q, type, supplier || null, project_id || null, notes || null, txn_date || today, req.user.id]);
+    INSERT INTO inventory_txns (item_id, size, qty, type, supplier, project_id, notes, txn_date, recorded_by, unit_cost)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
+  `, [item_id, item.tracks_size ? (size || null) : null, q, type, supplier || null, project_id || null, notes || null, txn_date || today, req.user.id, unitCost]);
   res.status(201).json({ id: r.rows[0].id });
 }));
 

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { useAuth } from '../auth';
-import { SIZES, INVENTORY_CATEGORIES, fmtDate } from '../constants';
+import { SIZES, INVENTORY_CATEGORIES, fmtDate, peso } from '../constants';
 import { parseCsv, downloadText } from '../csv';
 import { Card, Spinner, Button, Modal, Field, Input, Select, ConfirmDialog } from '../components';
 import LowStockCard from '../LowStock';
@@ -17,6 +17,8 @@ function ItemModal({ item, onClose, onSaved }) {
     tracks_size: item ? !!item.tracks_size : false,
     unit: item?.unit || 'pcs',
     low_stock_threshold: item?.low_stock_threshold ?? 10,
+    sellable: item ? !!item.sellable : false,
+    srp: item?.srp ?? '',
   }));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -52,6 +54,21 @@ function ItemModal({ item, onClose, onSaved }) {
             Track by size (XS–XXXL)
           </label>
         </div>
+        {/* Finished good (Uniform) — carries a selling price (SRP) */}
+        <div className="rounded-lg border border-gray-200 bg-cloud/40 p-3">
+          <label className="flex items-center gap-2 text-sm font-medium text-navy">
+            <input type="checkbox" className="h-4 w-4 accent-navy" checked={form.sellable} onChange={(e) => set('sellable', e.target.checked)} />
+            Finished good / Uniform — sold with a selling price
+          </label>
+          {form.sellable && (
+            <div className="mt-2">
+              <Field label="SRP — selling price (₱)">
+                <Input type="number" min="0" step="0.01" value={form.srp} onChange={(e) => set('srp', e.target.value)} placeholder="e.g. 450.00" />
+              </Field>
+              <p className="text-[11px] text-gray-400 mt-1">Cost is tracked automatically (weighted average) from each stock-in purchase. Phase 2 will connect this uniform to POS, Reseller &amp; Online.</p>
+            </div>
+          )}
+        </div>
         <div className="flex justify-end gap-2"><Button type="button" variant="ghost" onClick={onClose}>Cancel</Button><Button variant="gold" disabled={busy}>Save</Button></div>
       </form>
     </Modal>
@@ -64,7 +81,7 @@ function TxnModal({ type, items, projects, presetItemId, onClose, onSaved }) {
   const today = new Date().toISOString().slice(0, 10);
   const [form, setForm] = useState({
     item_id: presetItemId ? String(presetItemId) : '',
-    size: '', qty: '', supplier: '', project_id: '', notes: '', txn_date: today,
+    size: '', qty: '', unit_cost: '', supplier: '', project_id: '', notes: '', txn_date: today,
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -80,6 +97,7 @@ function TxnModal({ type, items, projects, presetItemId, onClose, onSaved }) {
     try {
       await api.post('/inventory/txns', {
         item_id: Number(form.item_id), size: form.size || null, qty: Number(form.qty), type,
+        unit_cost: !isOut && form.unit_cost !== '' ? Number(form.unit_cost) : null,
         supplier: isOut ? null : form.supplier, project_id: isOut && form.project_id ? Number(form.project_id) : null,
         notes: form.notes, txn_date: form.txn_date,
       });
@@ -109,7 +127,12 @@ function TxnModal({ type, items, projects, presetItemId, onClose, onSaved }) {
             <Input type="number" min="1" value={form.qty} onChange={(e) => set('qty', e.target.value)} />
           </Field>
         </div>
-        {!isOut && <Field label="Supplier"><Input value={form.supplier} onChange={(e) => set('supplier', e.target.value)} placeholder="Where it came from" /></Field>}
+        {!isOut && (
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Unit cost (₱)"><Input type="number" min="0" step="0.01" value={form.unit_cost} onChange={(e) => set('unit_cost', e.target.value)} placeholder="cost per unit" /></Field>
+            <Field label="Supplier"><Input value={form.supplier} onChange={(e) => set('supplier', e.target.value)} placeholder="Where it came from" /></Field>
+          </div>
+        )}
         {isOut && (
           <Field label="For Job Order (optional)">
             <Select value={form.project_id} onChange={(e) => set('project_id', e.target.value)}>
@@ -138,10 +161,44 @@ function downloadCsv(filename, rows) {
   URL.revokeObjectURL(url);
 }
 
+// ---- Stock valuation summary ----------------------------------------------
+function ValuationSummary({ valuation }) {
+  const { totals, byCategory } = valuation;
+  const hasUniforms = totals.uniforms_retail_value > 0 || totals.uniforms_cost_value > 0;
+  const Stat = ({ label, value, sub, accent }) => (
+    <div className="flex-1 min-w-[150px]">
+      <div className="text-[11px] uppercase tracking-wide text-gray-400">{label}</div>
+      <div className={`text-xl font-extrabold ${accent || 'text-navy'}`}>{peso(value)}</div>
+      {sub && <div className="text-[11px] text-gray-400">{sub}</div>}
+    </div>
+  );
+  return (
+    <Card className="p-4 mb-4">
+      <div className="flex items-center justify-between mb-3">
+        <h3 className="font-bold text-navy">📊 Stock Valuation</h3>
+        <span className="text-[11px] text-gray-400">Cost = weighted average of purchases</span>
+      </div>
+      <div className="flex flex-wrap gap-4">
+        <Stat label="Total stock value (at cost)" value={totals.cost_value} />
+        {hasUniforms && <Stat label="Uniforms — retail value (SRP)" value={totals.uniforms_retail_value} accent="text-emerald-700" />}
+        {hasUniforms && <Stat label="Uniforms — projected margin" value={totals.uniforms_margin} accent="text-gold" sub={`Cost ${peso(totals.uniforms_cost_value)}`} />}
+      </div>
+      {byCategory.length > 0 && (
+        <div className="mt-3 pt-3 border-t border-gray-100 flex flex-wrap gap-x-5 gap-y-1 text-xs text-gray-600">
+          {byCategory.map((c) => (
+            <span key={c.category}><span className="text-gray-400">{c.category}:</span> <b className="text-navy">{peso(c.cost_value)}</b> <span className="text-gray-400">({c.items})</span></span>
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+}
+
 export default function Inventory() {
   const { user } = useAuth();
   const canManage = canManageRoles.includes(user.role);
   const [items, setItems] = useState([]);
+  const [valuation, setValuation] = useState(null);
   const [txns, setTxns] = useState([]);
   const [projects, setProjects] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -181,8 +238,8 @@ export default function Inventory() {
   }
 
   async function loadCore() {
-    const [s, pr] = await Promise.all([api.get('/inventory/summary'), api.get('/projects')]);
-    setItems(s); setProjects(pr);
+    const [s, pr, val] = await Promise.all([api.get('/inventory/summary'), api.get('/projects'), api.get('/inventory/valuation')]);
+    setItems(s); setProjects(pr); setValuation(val);
   }
   async function loadTxns() {
     const params = new URLSearchParams();
@@ -256,6 +313,9 @@ export default function Inventory() {
           <button onClick={downloadTemplate} className="text-xs underline mt-1 opacity-70 hover:opacity-100">Download CSV template</button>
         </div>
       )}
+
+      {/* Stock valuation summary (weighted-average cost + uniforms retail/margin) */}
+      {valuation && <ValuationSummary valuation={valuation} />}
 
       {/* Low-stock summary */}
       <div className="mb-4">

@@ -455,3 +455,13 @@ CREATE TABLE IF NOT EXISTS public_order_items (
   created_at TIMESTAMPTZ DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_public_order_items_order ON public_order_items(order_id);
+
+-- ---------------------------------------------------------------------------
+-- Inventory costing (weighted-average) + finished-goods pricing.
+-- unit_cost is captured per purchase (IN txn); an item's cost is the weighted
+-- average of its costed purchases. srp + sellable mark finished goods (Uniforms)
+-- that carry a selling price and can be sold through the sales channels.
+-- ---------------------------------------------------------------------------
+ALTER TABLE inventory_txns ADD COLUMN IF NOT EXISTS unit_cost NUMERIC(10,2);
+ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS srp NUMERIC(10,2);
+ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS sellable BOOLEAN NOT NULL DEFAULT false;
