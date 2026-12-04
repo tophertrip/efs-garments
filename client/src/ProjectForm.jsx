@@ -243,6 +243,11 @@ export default function ProjectForm({ onClose, onSaved, project }) {
 
         <Field label="Sample / Mockup Photo Link">
           <Input type="url" value={form.mockup_url} onChange={(e) => set('mockup_url', e.target.value)} placeholder="https://… (direct image link previews on the project)" />
+          <p className="text-xs text-gray-400 mt-1">
+            Need to host a photo? Upload it at{' '}
+            <a href="https://cloudinary.com/" target="_blank" rel="noreferrer" className="text-navy font-medium hover:underline">cloudinary.com</a>
+            {' '}and paste the direct image link here.
+          </p>
         </Field>
 
         <div className="flex justify-end gap-2 pt-2">
