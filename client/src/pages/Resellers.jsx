@@ -115,6 +115,39 @@ function ResellerModal({ reseller, areas, onClose, onSaved }) {
 // ---------------------------------------------------------------------------
 const blankItem = () => ({ description: '', quantity: 1, unit_price: '', discount: 0 });
 
+// POS-style searchable product picker: type to filter, click a row to add it.
+function ProductPicker({ options, onPick }) {
+  const [q, setQ] = useState('');
+  const [open, setOpen] = useState(false);
+  const [added, setAdded] = useState('');
+  const results = useMemo(() => {
+    const s = q.trim().toLowerCase();
+    const list = s ? options.filter((o) => o.label.toLowerCase().includes(s)) : options;
+    return list.slice(0, 60);
+  }, [q, options]);
+  return (
+    <div className="relative">
+      <Input value={q} placeholder="🔍 Search a product to add…"
+        onChange={(e) => { setQ(e.target.value); setOpen(true); }}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setTimeout(() => setOpen(false), 150)} />
+      {added && <div className="text-xs text-emerald-600 mt-1">Added {added}</div>}
+      {open && results.length > 0 && (
+        <div className="absolute z-30 left-0 right-0 mt-1 max-h-72 overflow-y-auto bg-white border border-gray-200 rounded-lg shadow-lg">
+          {results.map((o) => (
+            <button type="button" key={o.label} onMouseDown={(e) => e.preventDefault()}
+              onClick={() => { onPick(o); setAdded(o.label); }}
+              className="w-full flex items-center justify-between gap-3 px-4 py-2.5 text-left hover:bg-cloud border-b border-gray-50 last:border-0">
+              <span className="text-sm text-navy truncate">{o.label}</span>
+              <span className="text-sm font-semibold text-navy whitespace-nowrap">{o.price != null ? peso(o.price) : '—'}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function OrderModal({ order, resellers, defaultResellerId, onClose, onSaved }) {
   const editing = Boolean(order);
   const [form, setForm] = useState(() => ({
@@ -125,7 +158,7 @@ function OrderModal({ order, resellers, defaultResellerId, onClose, onSaved }) {
   }));
   const [orderDiscount, setOrderDiscount] = useState(order?.order_discount ?? 0);
   const [deliveryCharge, setDeliveryCharge] = useState(order?.delivery_charge ?? 0);
-  const [items, setItems] = useState([blankItem()]);
+  const [items, setItems] = useState([]);
   const [loadingItems, setLoadingItems] = useState(editing);
   const [products, setProducts] = useState([]);
   const [busy, setBusy] = useState(false);
@@ -143,14 +176,6 @@ function OrderModal({ order, resellers, defaultResellerId, onClose, onSaved }) {
     });
     return opts;
   }, [products]);
-  const priceByName = useMemo(() => Object.fromEntries(productOptions.filter((o) => o.price != null).map((o) => [o.label, o.price])), [productOptions]);
-  // Set a row's description; if it matches a catalog product, auto-fill its price.
-  const pickProduct = (i, value) => setItems((arr) => arr.map((it, idx) => {
-    if (idx !== i) return it;
-    const price = priceByName[value];
-    return { ...it, description: value, ...(price != null ? { unit_price: price } : {}) };
-  }));
-
   // Load the full order (with items) when editing.
   useEffect(() => {
     if (!editing) return;
@@ -177,7 +202,13 @@ function OrderModal({ order, resellers, defaultResellerId, onClose, onSaved }) {
 
   const setItem = (i, field, val) => setItems((arr) => arr.map((it, idx) => (idx === i ? { ...it, [field]: val } : it)));
   const addItem = () => setItems((arr) => [...arr, blankItem()]);
-  const removeItem = (i) => setItems((arr) => (arr.length > 1 ? arr.filter((_, idx) => idx !== i) : arr));
+  const removeItem = (i) => setItems((arr) => arr.filter((_, idx) => idx !== i));
+  // Add a product chosen from the searchable picker; bump qty if it is already in the list.
+  const addProductLine = (o) => setItems((arr) => {
+    const i = arr.findIndex((it) => it.description === o.label);
+    if (i >= 0) return arr.map((it, idx) => (idx === i ? { ...it, quantity: (Number(it.quantity) || 0) + 1 } : it));
+    return [...arr, { description: o.label, quantity: 1, unit_price: o.price ?? '', discount: 0 }];
+  });
 
   async function submit(e) {
     e.preventDefault();
@@ -218,48 +249,46 @@ function OrderModal({ order, resellers, defaultResellerId, onClose, onSaved }) {
           </Field>
         </div>
 
-        {/* POS-style line-item editor with a per-item discount */}
+        {/* POS-style line-item editor: search a product to add, then fine-tune each row */}
         <div>
           <div className="flex items-center justify-between mb-1">
             <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide">Items</div>
-            <Button type="button" variant="outline" className="py-1 px-2 text-xs" onClick={addItem}>+ Add item</Button>
+            <Button type="button" variant="outline" className="py-1 px-2 text-xs" onClick={addItem}>+ Add custom item</Button>
           </div>
           {loadingItems ? <Spinner /> : (
             <div className="space-y-2">
-              <div className="hidden sm:grid grid-cols-12 gap-2 text-[11px] uppercase tracking-wide text-gray-400 px-1">
-                <div className="col-span-5">Description</div>
-                <div className="col-span-2 text-right">Qty</div>
-                <div className="col-span-2 text-right">Unit ₱</div>
-                <div className="col-span-2 text-right">Disc ₱</div>
-                <div className="col-span-1 text-right">Total</div>
-              </div>
-              {items.map((it, i) => {
-                const isCustom = priceByName[it.description] == null; // not a catalog product → custom
-                return (
-                  <div key={i} className="border border-gray-100 rounded-lg p-2">
-                    <div className="grid grid-cols-12 gap-2 items-center">
-                      <Select className="col-span-12 sm:col-span-5"
-                        value={isCustom ? '__custom__' : it.description}
-                        onChange={(e) => { const v = e.target.value; if (v === '__custom__') setItem(i, 'description', isCustom ? it.description : ''); else pickProduct(i, v); }}>
-                        <option value="__custom__">✏️ Custom item…</option>
-                        {productOptions.map((o) => <option key={o.label} value={o.label}>{o.label}{o.price != null ? ` · ${peso(o.price)}` : ''}</option>)}
-                      </Select>
-                      <Input className="col-span-3 sm:col-span-2 !text-right" type="number" min="0" placeholder="Qty" value={it.quantity} onChange={(e) => setItem(i, 'quantity', e.target.value)} />
-                      <Input className="col-span-3 sm:col-span-2 !text-right" type="number" min="0" step="0.01" placeholder="Unit" value={it.unit_price} onChange={(e) => setItem(i, 'unit_price', e.target.value)} />
-                      <Input className="col-span-3 sm:col-span-2 !text-right" type="number" min="0" step="0.01" placeholder="Disc" value={it.discount} onChange={(e) => setItem(i, 'discount', e.target.value)} />
-                      <div className="col-span-2 sm:col-span-1 text-right text-sm font-semibold text-navy whitespace-nowrap">{peso(lineTotal(it))}</div>
-                    </div>
-                    {isCustom && (
-                      <Input className="mt-2" placeholder="Custom item description" value={it.description} onChange={(e) => setItem(i, 'description', e.target.value)} />
-                    )}
-                    {items.length > 1 && (
+              {/* Searchable product picker (POS-style) */}
+              <ProductPicker options={productOptions} onPick={addProductLine} />
+
+              {items.length === 0 ? (
+                <div className="text-center text-sm text-gray-400 border border-dashed border-gray-200 rounded-lg py-6">
+                  Search a product above to add it, or use “+ Add custom item”.
+                </div>
+              ) : (
+                <>
+                  <div className="hidden sm:grid grid-cols-12 gap-2 text-[11px] uppercase tracking-wide text-gray-400 px-1">
+                    <div className="col-span-5">Description</div>
+                    <div className="col-span-2 text-right">Qty</div>
+                    <div className="col-span-2 text-right">Unit ₱</div>
+                    <div className="col-span-2 text-right">Disc ₱</div>
+                    <div className="col-span-1 text-right">Total</div>
+                  </div>
+                  {items.map((it, i) => (
+                    <div key={i} className="border border-gray-100 rounded-lg p-2">
+                      <div className="grid grid-cols-12 gap-2 items-center">
+                        <Input className="col-span-12 sm:col-span-5" placeholder="Item description" value={it.description} onChange={(e) => setItem(i, 'description', e.target.value)} />
+                        <Input className="col-span-3 sm:col-span-2 !text-right" type="number" min="0" placeholder="Qty" value={it.quantity} onChange={(e) => setItem(i, 'quantity', e.target.value)} />
+                        <Input className="col-span-3 sm:col-span-2 !text-right" type="number" min="0" step="0.01" placeholder="Unit" value={it.unit_price} onChange={(e) => setItem(i, 'unit_price', e.target.value)} />
+                        <Input className="col-span-3 sm:col-span-2 !text-right" type="number" min="0" step="0.01" placeholder="Disc" value={it.discount} onChange={(e) => setItem(i, 'discount', e.target.value)} />
+                        <div className="col-span-2 sm:col-span-1 text-right text-sm font-semibold text-navy whitespace-nowrap">{peso(lineTotal(it))}</div>
+                      </div>
                       <div className="text-right mt-1">
                         <button type="button" onClick={() => removeItem(i)} className="text-[11px] text-red-400 hover:text-red-600">✕ remove item</button>
                       </div>
-                    )}
-                  </div>
-                );
-              })}
+                    </div>
+                  ))}
+                </>
+              )}
             </div>
           )}
         </div>

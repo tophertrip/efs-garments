@@ -2171,13 +2171,28 @@ async function saveVariants(productId, variants) {
   }
 }
 
+// Normalize the public-order fields: a product can only be published to the
+// public form if it is linked to an inventory item (its live stock source).
+function publicFields(body) {
+  const inventory_item_id = body.inventory_item_id ? Number(body.inventory_item_id) : null;
+  const public_orderable = !!body.public_orderable;
+  if (public_orderable && !inventory_item_id) {
+    const err = new Error('Link an inventory item to track stock before showing this on the public order form.');
+    err.status = 400;
+    throw err;
+  }
+  return { inventory_item_id, public_orderable };
+}
+
 app.post('/api/store/products', auth, admin, wrap(async (req, res) => {
   const { sku, name, category, description, uom, status, prices, variants } = req.body;
   if (!String(name || '').trim()) return res.status(400).json({ error: 'Item name is required' });
+  let pub;
+  try { pub = publicFields(req.body); } catch (e) { return res.status(e.status || 400).json({ error: e.message }); }
   const r = await run(`
-    INSERT INTO store_products (sku, name, category, description, uom, status)
-    VALUES (?, ?, ?, ?, ?, ?) RETURNING id
-  `, [sku || null, name.trim(), category || null, description || null, uom || 'pcs', status === 'inactive' ? 'inactive' : 'active']);
+    INSERT INTO store_products (sku, name, category, description, uom, status, inventory_item_id, public_orderable)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
+  `, [sku || null, name.trim(), category || null, description || null, uom || 'pcs', status === 'inactive' ? 'inactive' : 'active', pub.inventory_item_id, pub.public_orderable]);
   await savePrices(r.rows[0].id, prices);
   await saveVariants(r.rows[0].id, variants);
   res.status(201).json({ id: r.rows[0].id });
@@ -2186,9 +2201,11 @@ app.post('/api/store/products', auth, admin, wrap(async (req, res) => {
 app.put('/api/store/products/:id', auth, admin, wrap(async (req, res) => {
   const { sku, name, category, description, uom, status, prices, variants } = req.body;
   if (!String(name || '').trim()) return res.status(400).json({ error: 'Item name is required' });
+  let pub;
+  try { pub = publicFields(req.body); } catch (e) { return res.status(e.status || 400).json({ error: e.message }); }
   await run(`
-    UPDATE store_products SET sku=?, name=?, category=?, description=?, uom=?, status=? WHERE id=?
-  `, [sku || null, name.trim(), category || null, description || null, uom || 'pcs', status === 'inactive' ? 'inactive' : 'active', req.params.id]);
+    UPDATE store_products SET sku=?, name=?, category=?, description=?, uom=?, status=?, inventory_item_id=?, public_orderable=? WHERE id=?
+  `, [sku || null, name.trim(), category || null, description || null, uom || 'pcs', status === 'inactive' ? 'inactive' : 'active', pub.inventory_item_id, pub.public_orderable, req.params.id]);
   await savePrices(req.params.id, prices);
   await saveVariants(req.params.id, variants);
   res.json({ ok: true });
@@ -2495,6 +2512,246 @@ app.post('/api/admin/reset', auth, admin, wrap(async (req, res) => {
   req._activityLogged = true;
   await logActivity(req.user.id, 'Database reset', `Cleared: ${RESET_TABLES.join(', ')}`);
   res.json({ ok: true, cleared: RESET_TABLES });
+}));
+
+// ===========================================================================
+// PUBLIC ONLINE ORDER FORM  —  no authentication.
+// A login-free catalog of inventory-backed products + an order submission
+// endpoint. Prices and stock are always computed server-side; the client's
+// numbers are never trusted. Orders arrive as "pending" for staff review.
+// ===========================================================================
+
+// On-hand per inventory item (IN minus OUT), as a { itemId: qty } map.
+async function inventoryOnHand() {
+  const rows = await query(`
+    SELECT item_id, SUM(CASE WHEN type = 'in' THEN qty ELSE -qty END)::int AS total
+    FROM inventory_txns GROUP BY item_id
+  `);
+  const by = {};
+  rows.forEach((r) => { by[r.item_id] = r.total; });
+  return by;
+}
+
+// Quantities already tied up in pending public orders, per inventory item,
+// so two buyers cannot both claim the last piece before staff confirm.
+async function pendingReserved() {
+  const rows = await query(`
+    SELECT i.inventory_item_id AS item_id, COALESCE(SUM(i.quantity), 0)::int AS qty
+    FROM public_order_items i
+    JOIN public_orders o ON o.id = i.order_id
+    WHERE o.status = 'pending' AND i.inventory_item_id IS NOT NULL
+    GROUP BY i.inventory_item_id
+  `);
+  const by = {};
+  rows.forEach((r) => { by[r.item_id] = r.qty; });
+  return by;
+}
+
+// The public price for a product: prefer the "Online" store, else the highest set price.
+function pickPublicPrice(pricesForProduct, onlineStoreId) {
+  const m = pricesForProduct || {};
+  if (onlineStoreId != null && m[onlineStoreId] != null) return Number(m[onlineStoreId]);
+  const vals = Object.values(m).filter((x) => x != null).map(Number);
+  return vals.length ? Math.max(...vals) : null;
+}
+
+async function buildPublicCatalog() {
+  const products = await query(`
+    SELECT p.id, p.name, p.category, p.description, p.uom, p.inventory_item_id
+    FROM store_products p
+    JOIN inventory_items ii ON ii.id = p.inventory_item_id
+    WHERE p.public_orderable = true AND p.status = 'active'
+    ORDER BY COALESCE(p.category, 'zzz'), p.name
+  `);
+  if (!products.length) return [];
+  const onHand = await inventoryOnHand();
+  const reserved = await pendingReserved();
+  const online = await get("SELECT id FROM stores WHERE lower(name) = 'online' LIMIT 1");
+  const onlineId = online ? online.id : null;
+  const priceRows = await query('SELECT product_id, store_id, price::float AS price FROM store_prices');
+  const pricesByProduct = {};
+  priceRows.forEach((r) => { (pricesByProduct[r.product_id] = pricesByProduct[r.product_id] || {})[r.store_id] = r.price; });
+  const variantRows = await query('SELECT id, product_id, name, price::float AS price FROM store_product_variants ORDER BY id');
+  const variantsByProduct = {};
+  variantRows.forEach((v) => { (variantsByProduct[v.product_id] = variantsByProduct[v.product_id] || []).push(v); });
+  return products.map((p) => {
+    const price = pickPublicPrice(pricesByProduct[p.id], onlineId);
+    const available = Math.max(0, (onHand[p.inventory_item_id] || 0) - (reserved[p.inventory_item_id] || 0));
+    return {
+      id: p.id,
+      inventory_item_id: p.inventory_item_id,
+      name: p.name,
+      category: p.category || null,
+      description: p.description || null,
+      uom: p.uom,
+      price,
+      available,
+      variants: (variantsByProduct[p.id] || []).map((v) => ({ id: v.id, name: v.name, price: v.price != null ? Number(v.price) : price })),
+    };
+  });
+}
+
+app.get('/api/public/catalog', wrap(async (req, res) => {
+  const products = await buildPublicCatalog();
+  // Don't leak internal inventory ids to the public.
+  res.json({ products: products.map(({ inventory_item_id, ...rest }) => rest) });
+}));
+
+// Simple per-IP throttle so the public endpoint can't be flooded.
+const publicOrderHits = new Map(); // ip -> { count, first }
+const PUB_WINDOW_MS = 10 * 60 * 1000;
+const PUB_MAX = 10;
+function publicOrderGuard(req, res, next) {
+  const now = Date.now();
+  let rec = publicOrderHits.get(req.ip);
+  if (!rec || now - rec.first > PUB_WINDOW_MS) rec = { count: 0, first: now };
+  rec.count += 1;
+  publicOrderHits.set(req.ip, rec);
+  if (rec.count > PUB_MAX) return res.status(429).json({ error: 'Too many orders from this connection. Please try again later.' });
+  next();
+}
+
+app.post('/api/public/orders', publicOrderGuard, wrap(async (req, res) => {
+  const { customer_name, contact, area, notes, items } = req.body || {};
+  // Honeypot: real buyers never fill this hidden field.
+  if (String(req.body?.website || '').trim()) return res.status(200).json({ ok: true, id: null });
+  if (!String(customer_name || '').trim()) return res.status(400).json({ error: 'Please enter your name.' });
+  if (!String(contact || '').trim()) return res.status(400).json({ error: 'Please enter a contact number.' });
+  if (!Array.isArray(items) || !items.length) return res.status(400).json({ error: 'Your cart is empty.' });
+
+  // Rebuild everything from the catalog — never trust client prices/stock.
+  const catalog = await buildPublicCatalog();
+  const byId = {};
+  catalog.forEach((p) => { byId[p.id] = p; });
+
+  const needByItem = {};  // inventory_item_id -> total requested across cart
+  const lines = [];
+  for (const raw of items) {
+    const prod = byId[Number(raw.product_id)];
+    const qty = Math.floor(Number(raw.quantity) || 0);
+    if (!prod) return res.status(400).json({ error: 'One of the items is no longer available.' });
+    if (qty <= 0) return res.status(400).json({ error: `Enter a quantity for ${prod.name}.` });
+    let variant = null;
+    if (raw.variant_id) {
+      variant = prod.variants.find((v) => v.id === Number(raw.variant_id));
+      if (!variant) return res.status(400).json({ error: `That option for ${prod.name} is no longer available.` });
+    }
+    const unit = variant ? variant.price : prod.price;
+    lines.push({
+      product_id: prod.id,
+      variant_id: variant ? variant.id : null,
+      inventory_item_id: prod.inventory_item_id,
+      description: variant ? `${prod.name} — ${variant.name}` : prod.name,
+      quantity: qty,
+      unit_price: unit != null ? unit : 0,
+      line_total: +(qty * (unit != null ? unit : 0)).toFixed(2),
+    });
+    needByItem[prod.inventory_item_id] = (needByItem[prod.inventory_item_id] || 0) + qty;
+  }
+  // Stock check: requested per inventory item must fit its available count.
+  for (const p of catalog) {
+    const need = needByItem[p.inventory_item_id];
+    if (need && need > p.available) {
+      return res.status(409).json({ error: `Only ${p.available} of ${p.name} available right now.` });
+    }
+  }
+  const total = lines.reduce((a, l) => a + l.line_total, 0);
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const ord = await client.query(
+      `INSERT INTO public_orders (customer_name, contact, area, notes, status, total_amount)
+       VALUES ($1,$2,$3,$4,'pending',$5) RETURNING id`,
+      [String(customer_name).trim(), String(contact).trim(), area ? String(area).trim() : null, notes ? String(notes).trim() : null, total]
+    );
+    const orderId = ord.rows[0].id;
+    for (const l of lines) {
+      await client.query(
+        `INSERT INTO public_order_items (order_id, product_id, variant_id, inventory_item_id, description, quantity, unit_price, line_total)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [orderId, l.product_id, l.variant_id, l.inventory_item_id, l.description, l.quantity, l.unit_price, l.line_total]
+      );
+    }
+    await client.query('COMMIT');
+    res.status(201).json({ ok: true, id: orderId });
+  } catch (e) {
+    await client.query('ROLLBACK');
+    throw e;
+  } finally {
+    client.release();
+  }
+}));
+
+// ---- Staff side: review inbox for public orders (admin only) --------------
+app.get('/api/public-orders', auth, admin, wrap(async (req, res) => {
+  const { status } = req.query;
+  const where = status ? 'WHERE o.status = ?' : '';
+  const params = status ? [status] : [];
+  const rows = await query(`
+    SELECT o.*, COALESCE(COUNT(i.id), 0)::int AS item_count, COALESCE(SUM(i.quantity), 0)::int AS pieces
+    FROM public_orders o
+    LEFT JOIN public_order_items i ON i.order_id = o.id
+    ${where}
+    GROUP BY o.id
+    ORDER BY o.created_at DESC
+  `, params);
+  const pending = await get("SELECT COUNT(*)::int AS n FROM public_orders WHERE status = 'pending'");
+  res.json({ orders: rows, pendingCount: pending.n });
+}));
+
+app.get('/api/public-orders/pending-count', auth, wrap(async (req, res) => {
+  const row = await get("SELECT COUNT(*)::int AS n FROM public_orders WHERE status = 'pending'");
+  res.json({ count: row.n });
+}));
+
+app.get('/api/public-orders/:id', auth, admin, wrap(async (req, res) => {
+  const order = await get('SELECT * FROM public_orders WHERE id = ?', [req.params.id]);
+  if (!order) return res.status(404).json({ error: 'Order not found' });
+  order.items = await query('SELECT * FROM public_order_items WHERE order_id = ? ORDER BY id', [req.params.id]);
+  res.json(order);
+}));
+
+// Confirm a pending order: deduct stock by writing an inventory OUT txn per line.
+app.post('/api/public-orders/:id/confirm', auth, admin, wrap(async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const ord = (await client.query("SELECT * FROM public_orders WHERE id = $1 FOR UPDATE", [req.params.id])).rows[0];
+    if (!ord) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Order not found' }); }
+    if (ord.status !== 'pending') { await client.query('ROLLBACK'); return res.status(400).json({ error: `Order is already ${ord.status}.` }); }
+    const items = (await client.query('SELECT * FROM public_order_items WHERE order_id = $1', [req.params.id])).rows;
+    const today = new Date().toISOString().slice(0, 10);
+    for (const it of items) {
+      if (!it.inventory_item_id) continue;
+      await client.query(
+        `INSERT INTO inventory_txns (item_id, size, qty, type, notes, txn_date, recorded_by)
+         VALUES ($1, NULL, $2, 'out', $3, $4, $5)`,
+        [it.inventory_item_id, it.quantity, `Online order #${ord.id} — ${ord.customer_name}`, today, req.user.id || null]
+      );
+    }
+    await client.query("UPDATE public_orders SET status = 'confirmed', confirmed_by = $1, confirmed_at = now() WHERE id = $2", [req.user.id || null, req.params.id]);
+    await client.query('COMMIT');
+    res.json({ ok: true });
+  } catch (e) {
+    await client.query('ROLLBACK');
+    throw e;
+  } finally {
+    client.release();
+  }
+}));
+
+app.post('/api/public-orders/:id/cancel', auth, admin, wrap(async (req, res) => {
+  const ord = await get('SELECT * FROM public_orders WHERE id = ?', [req.params.id]);
+  if (!ord) return res.status(404).json({ error: 'Order not found' });
+  if (ord.status === 'confirmed') return res.status(400).json({ error: 'This order was already confirmed and stock was deducted.' });
+  await run("UPDATE public_orders SET status = 'cancelled' WHERE id = ?", [req.params.id]);
+  res.json({ ok: true });
+}));
+
+app.delete('/api/public-orders/:id', auth, admin, wrap(async (req, res) => {
+  await run('DELETE FROM public_orders WHERE id = ?', [req.params.id]);
+  res.json({ ok: true });
 }));
 
 // ---------------------------------------------------------------------------

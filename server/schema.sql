@@ -419,3 +419,39 @@ CREATE TABLE IF NOT EXISTS reseller_order_items (
 );
 ALTER TABLE reseller_orders ADD COLUMN IF NOT EXISTS delivery_charge NUMERIC(12,2) NOT NULL DEFAULT 0;
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS delivery_fee NUMERIC(10,2) NOT NULL DEFAULT 0;
+
+-- ---------------------------------------------------------------------------
+-- Public online order form — a login-free /order page backed by live inventory.
+-- Each sellable product may be linked to an inventory item (stock source) and
+-- flagged as orderable by the public. Submissions land as pending orders for
+-- staff to review; confirming one writes an inventory OUT transaction.
+-- ---------------------------------------------------------------------------
+ALTER TABLE store_products ADD COLUMN IF NOT EXISTS inventory_item_id INTEGER REFERENCES inventory_items(id);
+ALTER TABLE store_products ADD COLUMN IF NOT EXISTS public_orderable BOOLEAN NOT NULL DEFAULT false;
+
+CREATE TABLE IF NOT EXISTS public_orders (
+  id SERIAL PRIMARY KEY,
+  customer_name TEXT NOT NULL,
+  contact TEXT,
+  area TEXT,
+  notes TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',   -- 'pending' | 'confirmed' | 'cancelled'
+  total_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
+  confirmed_by INTEGER REFERENCES users(id),
+  confirmed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS public_order_items (
+  id SERIAL PRIMARY KEY,
+  order_id INTEGER REFERENCES public_orders(id) ON DELETE CASCADE,
+  product_id INTEGER REFERENCES store_products(id),
+  variant_id INTEGER REFERENCES store_product_variants(id),
+  inventory_item_id INTEGER REFERENCES inventory_items(id),
+  description TEXT NOT NULL,
+  quantity INTEGER NOT NULL DEFAULT 0,
+  unit_price NUMERIC(12,2) NOT NULL DEFAULT 0,
+  line_total NUMERIC(12,2) NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_public_order_items_order ON public_order_items(order_id);

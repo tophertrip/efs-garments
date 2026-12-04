@@ -19,6 +19,8 @@ import Finance from './pages/Finance';
 import Inventory from './pages/Inventory';
 import Store from './pages/Store';
 import Resellers from './pages/Resellers';
+import PublicOrder from './pages/PublicOrder';
+import OnlineOrders from './pages/OnlineOrders';
 
 function Protected({ children, adminOnly, tab }) {
   const { user, isAdmin } = useAuth();
@@ -40,6 +42,8 @@ export default function App() {
   const { user } = useAuth();
   return (
     <Routes>
+      {/* Public, login-free online order form */}
+      <Route path="/order" element={<PublicOrder />} />
       <Route path="/login" element={user ? <Navigate to="/" replace /> : <Login />} />
       <Route path="/" element={<Protected><Home /></Protected>} />
       <Route path="/dashboard" element={<Protected tab="dashboard"><Dashboard /></Protected>} />
@@ -55,6 +59,7 @@ export default function App() {
       <Route path="/inventory" element={<Protected tab="inventory"><Inventory /></Protected>} />
       <Route path="/store" element={<Protected tab="store"><Store /></Protected>} />
       <Route path="/resellers" element={<Protected tab="resellers"><Resellers /></Protected>} />
+      <Route path="/online-orders" element={<Protected adminOnly><OnlineOrders /></Protected>} />
       <Route path="/tasks" element={<Protected tab="tasks"><Tasks /></Protected>} />
       <Route path="/users" element={<Protected adminOnly><UserManagement /></Protected>} />
       <Route path="*" element={<Navigate to="/" replace />} />

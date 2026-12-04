@@ -567,10 +567,15 @@ function ProductModal({ product, stores, onClose, onSaved }) {
     sku: product?.sku || '', name: product?.name || '', category: product?.category || '',
     description: product?.description || '', uom: product?.uom || 'pcs', status: product?.status || 'active',
     prices: { ...(product?.prices || {}) },
+    inventory_item_id: product?.inventory_item_id || '',
+    public_orderable: !!product?.public_orderable,
   }));
   const [variants, setVariants] = useState(() => (product?.variants || []).map((v) => ({ id: v.id, name: v.name, sku: v.sku || '', price: v.price ?? '' })));
+  const [invItems, setInvItems] = useState([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => { api.get('/inventory/items').then(setInvItems).catch(() => {}); }, []);
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
   const setPrice = (sid, v) => setForm((f) => ({ ...f, prices: { ...f.prices, [sid]: v } }));
   const setVariant = (i, k, v) => setVariants((vs) => vs.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
@@ -581,9 +586,10 @@ function ProductModal({ product, stores, onClose, onSaved }) {
     e.preventDefault();
     if (!form.name.trim()) { setError('Item name is required'); return; }
     if (variants.some((v) => !v.name.trim())) { setError('Every variant needs a name'); return; }
+    if (form.public_orderable && !form.inventory_item_id) { setError('Pick an inventory item to track stock before showing this on the public order form.'); return; }
     setBusy(true);
     try {
-      const body = { ...form, variants };
+      const body = { ...form, inventory_item_id: form.inventory_item_id || null, variants };
       if (editing) await api.put(`/store/products/${product.id}`, body);
       else await api.post('/store/products', body);
       onSaved(); onClose();
@@ -642,6 +648,23 @@ function ProductModal({ product, stores, onClose, onSaved }) {
               <p className="text-[11px] text-gray-400">Leave price blank to use the item's per-store price above.</p>
             </div>
           )}
+        </div>
+        {/* Public online order form — link to live inventory + allow-to-order toggle */}
+        <div className="rounded-lg border border-gray-200 bg-cloud/40 p-3">
+          <div className="text-xs font-semibold text-gray-500 mb-2">🌐 Public order form</div>
+          <Field label="Inventory item (stock source)">
+            <Select value={form.inventory_item_id} onChange={(e) => set('inventory_item_id', e.target.value)}>
+              <option value="">— Not tracked —</option>
+              {invItems.map((it) => <option key={it.id} value={it.id}>{it.name}{it.category ? ` · ${it.category}` : ''}</option>)}
+            </Select>
+          </Field>
+          <label className="flex items-center gap-2 mt-2 text-sm text-navy">
+            <input type="checkbox" checked={form.public_orderable} onChange={(e) => set('public_orderable', e.target.checked)} className="h-4 w-4" />
+            Show this item on the public order form
+          </label>
+          <p className="text-[11px] text-gray-400 mt-1">
+            Public buyers can only order up to the linked item's current stock. Uses the <b>Online</b> store price (or the highest set price). Leave unchecked to keep it hidden.
+          </p>
         </div>
         <div className="flex justify-end gap-2"><Button type="button" variant="ghost" onClick={onClose}>Cancel</Button><Button variant="gold" disabled={busy}>{busy ? 'Saving…' : 'Save item'}</Button></div>
       </form>
