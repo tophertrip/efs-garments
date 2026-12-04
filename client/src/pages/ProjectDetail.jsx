@@ -12,6 +12,28 @@ import ProjectForm from '../ProjectForm';
 import PaymentModal from '../PaymentModal';
 import ProjectComments from '../ProjectComments';
 
+// Sample / mockup link + inline image preview. Direct image URLs render as a
+// thumbnail (click to open full size); non-image links (Drive folders, etc.)
+// gracefully fall back to just the link when the image can't load.
+function MockupPreview({ url }) {
+  const [broken, setBroken] = useState(false);
+  return (
+    <div className="mt-3">
+      <a href={url} target="_blank" rel="noreferrer"
+         className="inline-flex items-center gap-2 text-sm text-navy font-semibold hover:underline">
+        🖼️ Sample / mockup photo
+      </a>
+      {!broken && (
+        <a href={url} target="_blank" rel="noreferrer" className="block mt-2">
+          <img src={url} alt="Sample / mockup"
+               onError={() => setBroken(true)}
+               className="max-h-72 w-auto rounded-lg border border-gray-200 object-contain bg-cloud" />
+        </a>
+      )}
+    </div>
+  );
+}
+
 function Timeline({ project }) {
   const currentIdx = STAGE_KEYS.indexOf(project.status);
   // Map each stage to the most recent log entry that moved INTO it.
@@ -254,6 +276,7 @@ export default function ProjectDetail() {
                 🔗 Open design file
               </a>
             )}
+            {project.mockup_url && <MockupPreview url={project.mockup_url} />}
           </Card>
 
           {/* Tasks */}

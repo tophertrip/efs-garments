@@ -495,3 +495,9 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT;
 -- ordinary purchases (IN) and consumption (OUT).
 -- ---------------------------------------------------------------------------
 ALTER TABLE inventory_txns ADD COLUMN IF NOT EXISTS reason TEXT;
+
+-- ---------------------------------------------------------------------------
+-- Sample / mockup photo link per project (previewed on the project page,
+-- below the design-file link).
+-- ---------------------------------------------------------------------------
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS mockup_url TEXT;

@@ -27,6 +27,7 @@ export default function ProjectForm({ onClose, onSaved, project }) {
     design_notes: project?.design_notes || '',
     remarks: project?.remarks || '',
     design_file_url: project?.design_file_url || '',
+    mockup_url: project?.mockup_url || '',
     delivery_fee: project?.delivery_fee ?? '',
   }));
   const [items, setItems] = useState(() => {
@@ -238,6 +239,10 @@ export default function ProjectForm({ onClose, onSaved, project }) {
 
         <Field label="Design File Link (Google Drive / Canva)" required>
           <Input type="url" value={form.design_file_url} onChange={(e) => set('design_file_url', e.target.value)} placeholder="https://…" />
+        </Field>
+
+        <Field label="Sample / Mockup Photo Link">
+          <Input type="url" value={form.mockup_url} onChange={(e) => set('mockup_url', e.target.value)} placeholder="https://… (direct image link previews on the project)" />
         </Field>
 
         <div className="flex justify-end gap-2 pt-2">

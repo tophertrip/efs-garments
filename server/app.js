@@ -419,7 +419,7 @@ async function saveProjectItems(projectId, items) {
 
 app.post('/api/projects', auth, wrap(async (req, res) => {
   const {
-    project_name, customer_id, category, target_date, design_notes, remarks, design_file_url, priority, order_date,
+    project_name, customer_id, category, target_date, design_notes, remarks, design_file_url, mockup_url, priority, order_date,
   } = req.body;
 
   const { items, totalQty, totalAmount, first } = normalizeItems(req.body);
@@ -444,13 +444,13 @@ app.post('/api/projects', auth, wrap(async (req, res) => {
   const inserted = await run(`
     INSERT INTO projects
       (job_order_number, project_name, customer_id, category, description, quantity, unit_price,
-       total_amount, delivery_fee, target_date, design_notes, remarks, design_file_url, priority, status, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'inquiry', ?)
+       total_amount, delivery_fee, target_date, design_notes, remarks, design_file_url, mockup_url, priority, status, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'inquiry', ?)
     RETURNING id
   `, [
     job_order_number, project_name || null, customer_id, category, first.description, totalQty,
     first.unit_price || null, totalAmount + deliveryFee, deliveryFee, target_date, design_notes || null,
-    remarks || null, design_file_url || null, priority || 'normal', createdAt,
+    remarks || null, design_file_url || null, mockup_url || null, priority || 'normal', createdAt,
   ]);
   const newId = inserted.rows[0].id;
   await saveProjectItems(newId, items);
@@ -524,7 +524,7 @@ app.put('/api/projects/:id', auth, wrap(async (req, res) => {
   if (!existing) return res.status(404).json({ error: 'Project not found' });
 
   const fields = ['project_name', 'customer_id', 'category', 'description', 'quantity', 'unit_price',
-    'target_date', 'design_notes', 'remarks', 'design_file_url', 'priority'];
+    'target_date', 'design_notes', 'remarks', 'design_file_url', 'mockup_url', 'priority'];
   const merged = { ...existing };
   for (const f of fields) if (f in req.body) merged[f] = req.body[f];
 
@@ -553,13 +553,13 @@ app.put('/api/projects/:id', auth, wrap(async (req, res) => {
   await run(`
     UPDATE projects SET
       project_name=?, customer_id=?, category=?, description=?, quantity=?, unit_price=?,
-      total_amount=?, delivery_fee=?, target_date=?, design_notes=?, remarks=?, design_file_url=?,
+      total_amount=?, delivery_fee=?, target_date=?, design_notes=?, remarks=?, design_file_url=?, mockup_url=?,
       priority=?, created_at=?, updated_at=now()
     WHERE id=?
   `, [
     merged.project_name || null, merged.customer_id, merged.category, merged.description, merged.quantity,
     merged.unit_price, merged.total_amount, merged.delivery_fee, merged.target_date, merged.design_notes,
-    merged.remarks, merged.design_file_url, merged.priority, createdAt, req.params.id,
+    merged.remarks, merged.design_file_url, merged.mockup_url || null, merged.priority, createdAt, req.params.id,
   ]);
   if (items) await saveProjectItems(req.params.id, items);
   res.json(await getProjectFull(req.params.id));
