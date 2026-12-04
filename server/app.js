@@ -2044,14 +2044,21 @@ function invSrpSellable(body, fallback = {}) {
   return { sellable, srp };
 }
 
+// Manual Cost of Good per unit (null when blank).
+function invCost(body, fallback = {}) {
+  const raw = 'cost' in body ? body.cost : fallback.cost;
+  return raw !== '' && raw != null ? Number(raw) : null;
+}
+
 app.post('/api/inventory/items', auth, invManage, wrap(async (req, res) => {
   const { name, category, tracks_size, unit, low_stock_threshold } = req.body;
   if (!name || !category) return res.status(400).json({ error: 'Name and category are required' });
   const { sellable, srp } = invSrpSellable(req.body);
+  const cost = invCost(req.body);
   const r = await run(`
-    INSERT INTO inventory_items (name, category, tracks_size, unit, low_stock_threshold, srp, sellable)
-    VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *
-  `, [name.trim(), category, !!tracks_size, unit || 'pcs', Number(low_stock_threshold) || 10, srp, sellable]);
+    INSERT INTO inventory_items (name, category, tracks_size, unit, low_stock_threshold, srp, sellable, cost)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *
+  `, [name.trim(), category, !!tracks_size, unit || 'pcs', Number(low_stock_threshold) || 10, srp, sellable, cost]);
   res.status(201).json(r.rows[0]);
 }));
 
@@ -2061,8 +2068,9 @@ app.put('/api/inventory/items/:id', auth, invManage, wrap(async (req, res) => {
   const m = { ...existing };
   for (const f of ['name', 'category', 'tracks_size', 'unit', 'low_stock_threshold']) if (f in req.body) m[f] = req.body[f];
   const { sellable, srp } = invSrpSellable(req.body, existing);
-  await run('UPDATE inventory_items SET name=?, category=?, tracks_size=?, unit=?, low_stock_threshold=?, srp=?, sellable=? WHERE id=?',
-    [m.name, m.category, !!m.tracks_size, m.unit || 'pcs', Number(m.low_stock_threshold) || 10, srp, sellable, req.params.id]);
+  const cost = invCost(req.body, existing);
+  await run('UPDATE inventory_items SET name=?, category=?, tracks_size=?, unit=?, low_stock_threshold=?, srp=?, sellable=?, cost=? WHERE id=?',
+    [m.name, m.category, !!m.tracks_size, m.unit || 'pcs', Number(m.low_stock_threshold) || 10, srp, sellable, cost, req.params.id]);
   res.json(await get('SELECT * FROM inventory_items WHERE id = ?', [req.params.id]));
 }));
 
@@ -2109,7 +2117,10 @@ app.get('/api/inventory/valuation', auth, wrap(async (req, res) => {
 
   const rows = items.map((it) => {
     const qty = Math.max(0, onHand[it.id] || 0);
-    const avgCost = wac[it.id] || 0;
+    // Prefer weighted-average cost from costed purchases; fall back to the
+    // item's manually-entered Cost of Good (COG) when none exists yet.
+    const manualCost = it.cost != null ? Number(it.cost) : 0;
+    const avgCost = wac[it.id] || manualCost;
     const costValue = +(qty * avgCost).toFixed(2);
     const srp = it.srp != null ? Number(it.srp) : null;
     const retailValue = it.sellable && srp != null ? +(qty * srp).toFixed(2) : null;

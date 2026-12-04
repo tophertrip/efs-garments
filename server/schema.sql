@@ -477,3 +477,9 @@ ALTER TABLE public_order_items ADD COLUMN IF NOT EXISTS size TEXT;
 ALTER TABLE reseller_order_items ADD COLUMN IF NOT EXISTS product_id INTEGER REFERENCES store_products(id);
 ALTER TABLE reseller_order_items ADD COLUMN IF NOT EXISTS size TEXT;
 ALTER TABLE reseller_order_items ADD COLUMN IF NOT EXISTS inventory_item_id INTEGER REFERENCES inventory_items(id);
+
+-- ---------------------------------------------------------------------------
+-- Manual Cost of Good (COG) per unit on an inventory item. Used as the costing
+-- fallback when no weighted-average cost exists from costed stock-ins.
+-- ---------------------------------------------------------------------------
+ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS cost NUMERIC(10,2);

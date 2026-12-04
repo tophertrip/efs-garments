@@ -17,6 +17,7 @@ function ItemModal({ item, defaultCategory, onClose, onSaved }) {
     tracks_size: item ? !!item.tracks_size : false,
     unit: item?.unit || 'pcs',
     low_stock_threshold: item?.low_stock_threshold ?? 10,
+    cost: item?.cost ?? '',
     sellable: item ? !!item.sellable : false,
     srp: item?.srp ?? '',
   }));
@@ -50,6 +51,10 @@ function ItemModal({ item, defaultCategory, onClose, onSaved }) {
           </Field>
           <Field label="Unit"><Input value={form.unit} onChange={(e) => set('unit', e.target.value)} placeholder="pcs, rolls, spools…" /></Field>
         </div>
+        <Field label="Cost of Good — COG (₱ per unit)">
+          <Input type="number" min="0" step="0.01" value={form.cost} onChange={(e) => set('cost', e.target.value)} placeholder="e.g. 120.00" />
+          <p className="text-[11px] text-gray-400 mt-1">Base cost per unit. Used for stock valuation when no costed stock-in exists yet; a costed Log IN will override it with the weighted average.</p>
+        </Field>
         <div className="grid grid-cols-2 gap-3 items-end">
           <Field label="Low-stock alert ≤"><Input type="number" min="0" value={form.low_stock_threshold} onChange={(e) => set('low_stock_threshold', e.target.value)} /></Field>
           {sized && (
@@ -369,7 +374,12 @@ export default function Inventory() {
               {shown.length === 0 && <tr><td colSpan={(showSizes ? SIZES.length : 0) + 4} className="text-center text-gray-400 py-10">No items{cat ? ' in this category' : ''}.</td></tr>}
               {shown.map((it) => (
                 <tr key={it.id} className="hover:bg-cloud">
-                  <td className="px-4 py-3 font-semibold text-navy whitespace-nowrap">{it.name}<span className="text-gray-400 font-normal text-xs"> · {it.unit}</span></td>
+                  <td className="px-4 py-3 font-semibold text-navy whitespace-nowrap">
+                    {canManage
+                      ? <button type="button" onClick={() => setEditItem(it)} className="text-left text-navy hover:text-gold hover:underline" title="Click to edit">{it.name}</button>
+                      : it.name}
+                    <span className="text-gray-400 font-normal text-xs"> · {it.unit}</span>
+                  </td>
                   <td className="px-3 py-3 text-gray-600 whitespace-nowrap">{it.category}</td>
                   {showSizes && SIZES.map((s) => (
                     <td key={s} className="px-2 py-3 text-center">
