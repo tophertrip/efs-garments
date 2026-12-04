@@ -45,16 +45,18 @@ function POS({ stores, products, onSold }) {
   // A variant's own price wins; otherwise it uses the product's store price.
   function variantPrice(p, v) { return v.price != null ? v.price : priceFor(p); }
 
-  function addLine(p, variant) {
-    const price = variant ? variantPrice(p, variant) : priceFor(p);
+  function addLine(p, opts = {}) {
+    const { variant, size } = opts;
+    // Sellable uniform → SRP price; else variant/store price.
+    const price = p.uniform ? p.uniform.srp : (variant ? variantPrice(p, variant) : priceFor(p));
     if (price == null) return;
     setDone('');
-    const key = `${p.id}:${variant?.id || ''}`;
-    const name = variant ? `${p.name} — ${variant.name}` : p.name;
+    const key = `${p.id}:${variant?.id || ''}:${size || ''}`;
+    const name = size ? `${p.name} — ${size}` : (variant ? `${p.name} — ${variant.name}` : p.name);
     setCart((c) => {
       const i = c.findIndex((l) => l.key === key);
       if (i >= 0) { const n = [...c]; n[i] = { ...n[i], qty: n[i].qty + 1 }; return n; }
-      return [...c, { key, product_id: p.id, variant_id: variant?.id || null, name, sku: variant?.sku || p.sku, unit_price: price, qty: 1, discount: 0 }];
+      return [...c, { key, product_id: p.id, variant_id: variant?.id || null, size: size || null, name, sku: variant?.sku || p.sku, unit_price: price, qty: 1, discount: 0 }];
     });
   }
   function updateLine(idx, k, v) {
@@ -75,7 +77,7 @@ function POS({ stores, products, onSold }) {
       const res = await api.post('/store/sales', {
         store_id: Number(storeId), customer_name: customer || null, payment_method: method,
         order_discount: Number(orderDiscount) || 0, discount_note: discountNote || null,
-        items: cart.map((l) => ({ product_id: l.product_id, variant_id: l.variant_id || null, qty: Number(l.qty), unit_price: l.unit_price, discount: Number(l.discount) || 0 })),
+        items: cart.map((l) => ({ product_id: l.product_id, variant_id: l.variant_id || null, size: l.size || null, qty: Number(l.qty), unit_price: l.unit_price, discount: Number(l.discount) || 0 })),
       });
       setCart([]); setCustomer(''); setOrderDiscount(''); setDiscountNote('');
       setDone(`Sale #${res.id} completed — ${peso(res.total)}. It's now in the sales report.`);
@@ -107,6 +109,41 @@ function POS({ stores, products, onSold }) {
           <div className="max-h-[460px] overflow-y-auto divide-y divide-gray-100">
             {shown.length === 0 && <div className="text-center text-gray-400 py-10 text-sm">No products found.</div>}
             {shown.map((p) => {
+              // Sellable uniform — priced at SRP, drawn from live (per-size) stock.
+              if (p.uniform) {
+                const u = p.uniform;
+                if (u.tracks_size) {
+                  const sizes = Object.entries(u.stock_by_size || {});
+                  return (
+                    <div key={p.id} className="px-4 py-3">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-navy truncate">{p.name}</div>
+                        <div className="text-xs text-gray-400">{p.category ? `${p.category} · ` : ''}SRP {peso(u.srp)} · {u.stock} in stock</div>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5 mt-2">
+                        {sizes.length === 0 ? <span className="text-xs text-red-500 font-semibold">Out of stock</span> :
+                          sizes.map(([sz, q]) => (
+                            <button key={sz} onClick={() => addLine(p, { size: sz })}
+                              className="text-xs font-semibold rounded-full border px-2.5 py-1 transition border-navy/30 text-navy hover:bg-navy hover:text-white">
+                              {sz} · {q}
+                            </button>
+                          ))}
+                      </div>
+                    </div>
+                  );
+                }
+                const noStock = u.stock <= 0;
+                return (
+                  <button key={p.id} onClick={() => addLine(p)} disabled={noStock}
+                    className={`w-full flex items-center gap-3 px-4 py-3 text-left ${noStock ? 'opacity-50 cursor-not-allowed' : 'hover:bg-cloud'}`}>
+                    <div className="flex-1 min-w-0">
+                      <div className="font-semibold text-navy truncate">{p.name}</div>
+                      <div className="text-xs text-gray-400">{p.category ? `${p.category} · ` : ''}{u.stock} in stock</div>
+                    </div>
+                    <div className="text-right shrink-0">{noStock ? <span className="text-xs text-red-500">Out of stock</span> : <span className="font-bold text-navy">{peso(u.srp)}</span>}</div>
+                  </button>
+                );
+              }
               const hasVariants = p.variants && p.variants.length > 0;
               if (hasVariants) {
                 return (
@@ -122,7 +159,7 @@ function POS({ stores, products, onSold }) {
                         const vp = variantPrice(p, v);
                         const noPrice = vp == null;
                         return (
-                          <button key={v.id} onClick={() => addLine(p, v)} disabled={noPrice}
+                          <button key={v.id} onClick={() => addLine(p, { variant: v })} disabled={noPrice}
                             className={`text-xs font-semibold rounded-full border px-2.5 py-1 transition ${noPrice ? 'opacity-40 cursor-not-allowed border-gray-200 text-gray-400' : 'border-navy/30 text-navy hover:bg-navy hover:text-white'}`}>
                             {v.name} · {noPrice ? 'no price' : peso(vp)}
                           </button>

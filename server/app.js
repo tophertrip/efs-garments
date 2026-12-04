@@ -799,18 +799,42 @@ app.delete('/api/customer-types', auth, admin, wrap(async (req, res) => {
 const RESELLER_ORDER_STATUSES = ['pending', 'fulfilled', 'cancelled'];
 
 // Normalize POS-style line items and compute order roll-ups (subtotal, qty, total).
-function normalizeResellerOrder(body) {
+// Resolve reseller line items: a line tied to a sellable uniform is priced at
+// its SRP, draws on that item's stock, and (when size-tracked) carries a size.
+async function resolveResellerItems(rawItems) {
+  const items = Array.isArray(rawItems) ? rawItems : [];
+  if (!items.length) return [];
+  const sellable = await sellableItemsById();
+  const out = [];
+  for (const it of items) {
+    const quantity = Math.max(0, Number(it.quantity) || 0);
+    let unit_price = Math.max(0, Number(it.unit_price) || 0);
+    const discount = Math.max(0, Number(it.discount) || 0);
+    let description = (it.description || '').toString().trim() || null;
+    const product_id = it.product_id ? Number(it.product_id) : null;
+    let inventory_item_id = null, size = null;
+    if (product_id) {
+      const prod = await get('SELECT name, inventory_item_id FROM store_products WHERE id = ?', [product_id]);
+      const item = prod?.inventory_item_id ? sellable[prod.inventory_item_id] : null;
+      if (item) {
+        inventory_item_id = item.id;
+        unit_price = item.srp != null ? Number(item.srp) : unit_price;
+        if (item.tracks_size) size = (it.size || '').toString().trim() || null;
+        description = `${prod.name}${size ? ` — ${size}` : ''}`;
+      } else if (prod) {
+        description = description || prod.name;
+      }
+    }
+    out.push({ description, product_id, inventory_item_id, size, quantity, unit_price, discount,
+               line_total: Math.max(0, quantity * unit_price - discount) });
+  }
+  return out.filter((it) => it.description || it.quantity || it.unit_price);
+}
+
+async function normalizeResellerOrder(body) {
   const order_discount = Math.max(0, Number(body.order_discount) || 0);
   const delivery_charge = Math.max(0, Number(body.delivery_charge) || 0);
-  const items = (Array.isArray(body.items) ? body.items : [])
-    .map((it) => {
-      const quantity = Math.max(0, Number(it.quantity) || 0);
-      const unit_price = Math.max(0, Number(it.unit_price) || 0);
-      const discount = Math.max(0, Number(it.discount) || 0);
-      return { description: (it.description || '').toString().trim() || null, quantity, unit_price, discount,
-               line_total: Math.max(0, quantity * unit_price - discount) };
-    })
-    .filter((it) => it.description || it.quantity || it.unit_price);
+  const items = await resolveResellerItems(body.items);
   if (items.length) {
     const subtotal = items.reduce((a, it) => a + it.quantity * it.unit_price, 0);
     const lineDisc = items.reduce((a, it) => a + it.discount, 0);
@@ -818,8 +842,7 @@ function normalizeResellerOrder(body) {
       items,
       quantity: items.reduce((a, it) => a + it.quantity, 0),
       total_amount: Math.max(0, subtotal - lineDisc - order_discount) + delivery_charge,
-      order_discount,
-      delivery_charge,
+      order_discount, delivery_charge,
     };
   }
   // No items supplied — fall back to the flat quantity/total fields (legacy path).
@@ -827,8 +850,7 @@ function normalizeResellerOrder(body) {
     items: [],
     quantity: Number(body.quantity) || 0,
     total_amount: Math.max(0, (Number(body.total_amount) || 0) - order_discount) + delivery_charge,
-    order_discount,
-    delivery_charge,
+    order_discount, delivery_charge,
   };
 }
 
@@ -836,11 +858,45 @@ async function writeResellerItems(client, orderId, items) {
   await client.query('DELETE FROM reseller_order_items WHERE order_id = $1', [orderId]);
   for (const it of items) {
     await client.query(
-      `INSERT INTO reseller_order_items (order_id, description, quantity, unit_price, discount, line_total)
-       VALUES ($1,$2,$3,$4,$5,$6)`,
-      [orderId, it.description, it.quantity, it.unit_price, it.discount, it.line_total]
+      `INSERT INTO reseller_order_items (order_id, description, quantity, unit_price, discount, line_total, product_id, size, inventory_item_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [orderId, it.description, it.quantity, it.unit_price, it.discount, it.line_total, it.product_id || null, it.size || null, it.inventory_item_id || null]
     );
   }
+}
+
+// Stock a set of order lines ties up, keyed "itemId|size". `active` is false
+// for cancelled orders (which hold no stock).
+function deductionSet(items, active) {
+  const m = {};
+  if (active) for (const it of items) if (it.inventory_item_id) {
+    const k = `${it.inventory_item_id}|${it.size || ''}`;
+    m[k] = (m[k] || 0) + Number(it.quantity || 0);
+  }
+  return m;
+}
+// Net change between two deduction sets → { out:[…], inn:[…] } moves.
+function diffDeductions(oldM, newM) {
+  const keys = new Set([...Object.keys(oldM), ...Object.keys(newM)]);
+  const out = [], inn = [];
+  for (const k of keys) {
+    const delta = (newM[k] || 0) - (oldM[k] || 0);
+    const [item_id, size] = k.split('|');
+    if (delta > 0) out.push({ inventory_item_id: Number(item_id), size: size || null, qty: delta });
+    else if (delta < 0) inn.push({ inventory_item_id: Number(item_id), size: size || null, qty: -delta });
+  }
+  return { out, inn };
+}
+// Verify OUT moves fit current on-hand. Returns an error message or null.
+async function assertStockFor(moves) {
+  if (!moves.length) return null;
+  const stockByItem = await uniformStockByItem();
+  const sellable = await sellableItemsById();
+  for (const d of moves) {
+    const onHand = stockByItem[d.inventory_item_id]?.sizes?.[d.size || ''] || 0;
+    if (d.qty > onHand) return `Not enough stock for ${sellable[d.inventory_item_id]?.name || 'item'}${d.size ? ` (size ${d.size})` : ''} — only ${onHand} in stock.`;
+  }
+  return null;
 }
 
 async function getResellerOrderFull(id) {
@@ -850,7 +906,8 @@ async function getResellerOrderFull(id) {
   `, [id]);
   if (!o) return null;
   o.items = await query(`
-    SELECT id, description, quantity, unit_price::float AS unit_price, discount::float AS discount, line_total::float AS line_total
+    SELECT id, description, quantity, unit_price::float AS unit_price, discount::float AS discount, line_total::float AS line_total,
+           product_id, size, inventory_item_id
     FROM reseller_order_items WHERE order_id = ? ORDER BY id
   `, [id]);
   o.payments = await query(`
@@ -942,7 +999,12 @@ app.get('/api/reseller-orders/:id', auth, wrap(async (req, res) => {
 app.post('/api/reseller-orders', auth, wrap(async (req, res) => {
   const { reseller_id, order_date, description, status, notes, discount_note } = req.body;
   if (!reseller_id) return res.status(400).json({ error: 'Reseller is required' });
-  const norm = normalizeResellerOrder(req.body);
+  const norm = await normalizeResellerOrder(req.body);
+  const finalStatus = RESELLER_ORDER_STATUSES.includes(status) ? status : 'pending';
+  // A non-cancelled order holds (deducts) uniform stock.
+  const deductions = diffDeductions({}, deductionSet(norm.items, finalStatus !== 'cancelled')).out;
+  const stockErr = await assertStockFor(deductions);
+  if (stockErr) return res.status(409).json({ error: stockErr });
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -950,10 +1012,12 @@ app.post('/api/reseller-orders', auth, wrap(async (req, res) => {
       INSERT INTO reseller_orders (reseller_id, order_date, description, quantity, total_amount, order_discount, delivery_charge, discount_note, status, notes)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id
     `, [reseller_id, order_date || null, description || null, norm.quantity, norm.total_amount, norm.order_discount,
-        norm.delivery_charge, discount_note || null, RESELLER_ORDER_STATUSES.includes(status) ? status : 'pending', notes || null]);
-    if (norm.items.length) await writeResellerItems(client, ins.rows[0].id, norm.items);
+        norm.delivery_charge, discount_note || null, finalStatus, notes || null]);
+    const orderId = ins.rows[0].id;
+    if (norm.items.length) await writeResellerItems(client, orderId, norm.items);
+    await writeStockTxns(client, deductions, 'out', `Reseller order #${orderId}`, req.user.id);
     await client.query('COMMIT');
-    res.status(201).json(await getResellerOrderFull(ins.rows[0].id));
+    res.status(201).json(await getResellerOrderFull(orderId));
   } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
 }));
 
@@ -971,7 +1035,7 @@ app.put('/api/reseller-orders/:id', auth, wrap(async (req, res) => {
   // When an items[] array is sent, recompute roll-ups + rewrite items; otherwise keep the flat totals.
   let quantity, total_amount, order_discount, delivery_charge, rewriteItems = false, items = [];
   if ('items' in req.body) {
-    const norm = normalizeResellerOrder(req.body);
+    const norm = await normalizeResellerOrder(req.body);
     ({ quantity, total_amount, order_discount, delivery_charge, items } = norm);
     rewriteItems = true;
   } else {
@@ -980,6 +1044,15 @@ app.put('/api/reseller-orders/:id', auth, wrap(async (req, res) => {
     order_discount = 'order_discount' in req.body ? Number(req.body.order_discount) || 0 : existing.order_discount;
     delivery_charge = 'delivery_charge' in req.body ? Number(req.body.delivery_charge) || 0 : existing.delivery_charge;
   }
+
+  // Reconcile uniform stock: compare what the order held before vs. after this edit.
+  const oldItems = await query('SELECT inventory_item_id, size, quantity FROM reseller_order_items WHERE order_id = ?', [req.params.id]);
+  const newItems = rewriteItems ? items : oldItems;
+  const oldM = deductionSet(oldItems, existing.status !== 'cancelled');
+  const newM = deductionSet(newItems, status !== 'cancelled');
+  const { out, inn } = diffDeductions(oldM, newM);
+  const stockErr = await assertStockFor(out);
+  if (stockErr) return res.status(409).json({ error: stockErr });
 
   const client = await pool.connect();
   try {
@@ -990,16 +1063,26 @@ app.put('/api/reseller-orders/:id', auth, wrap(async (req, res) => {
     `, [reseller_id, order_date || null, description || null, Number(quantity) || 0, Number(total_amount) || 0,
         Number(order_discount) || 0, Number(delivery_charge) || 0, discount_note || null, status, notes || null, req.params.id]);
     if (rewriteItems) await writeResellerItems(client, req.params.id, items);
+    await writeStockTxns(client, out, 'out', `Reseller order #${req.params.id} (edit)`, req.user.id);
+    await writeStockTxns(client, inn, 'in', `Reseller order #${req.params.id} (edit)`, req.user.id);
     await client.query('COMMIT');
     res.json(await getResellerOrderFull(req.params.id));
   } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
 }));
 
 app.delete('/api/reseller-orders/:id', auth, admin, wrap(async (req, res) => {
-  const existing = await get('SELECT id FROM reseller_orders WHERE id = ?', [req.params.id]);
+  const existing = await get('SELECT * FROM reseller_orders WHERE id = ?', [req.params.id]);
   if (!existing) return res.status(404).json({ error: 'Order not found' });
-  await run('DELETE FROM reseller_orders WHERE id = ?', [req.params.id]); // cascades to payments
-  res.json({ ok: true });
+  const items = await query('SELECT inventory_item_id, size, quantity FROM reseller_order_items WHERE order_id = ?', [req.params.id]);
+  const restore = diffDeductions(deductionSet(items, existing.status !== 'cancelled'), {}).inn;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await writeStockTxns(client, restore, 'in', `Reseller order #${req.params.id} (deleted)`, req.user.id);
+    await client.query('DELETE FROM reseller_orders WHERE id = $1', [req.params.id]); // cascades to items + payments
+    await client.query('COMMIT');
+    res.json({ ok: true });
+  } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
 }));
 
 // Record a payment against a reseller order.
@@ -2187,6 +2270,78 @@ app.delete('/api/stores/:id', auth, admin, wrap(async (req, res) => {
 }));
 
 // Products (each returned with a prices map { store_id: price } + variants) --
+// ===========================================================================
+// Finished-good (uniform) selling — shared pricing + per-size stock across
+// POS, Reseller, and the public Online form. A store product linked to a
+// sellable inventory item is priced at that item's SRP and draws on its live
+// stock (per size when the item tracks sizes). One shared pool, so a sale in
+// any channel reduces availability everywhere.
+// ===========================================================================
+const SIZE_LIST = ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL', '5XL'];
+
+// On-hand per inventory item split by size: { [id]: { total, sizes: {size:qty} } }.
+async function uniformStockByItem() {
+  const rows = await query(`
+    SELECT item_id, COALESCE(size,'') AS size,
+           SUM(CASE WHEN type='in' THEN qty ELSE -qty END)::int AS qty
+    FROM inventory_txns GROUP BY item_id, COALESCE(size,'')
+  `);
+  const by = {};
+  rows.forEach((r) => { const m = by[r.item_id] = by[r.item_id] || { total: 0, sizes: {} }; m.sizes[r.size] = r.qty; m.total += r.qty; });
+  return by;
+}
+// Quantities held by pending public orders, per item + size.
+async function uniformPendingByItem() {
+  const rows = await query(`
+    SELECT i.inventory_item_id AS item_id, COALESCE(i.size,'') AS size, COALESCE(SUM(i.quantity),0)::int AS qty
+    FROM public_order_items i JOIN public_orders o ON o.id = i.order_id
+    WHERE o.status='pending' AND i.inventory_item_id IS NOT NULL
+    GROUP BY i.inventory_item_id, COALESCE(i.size,'')
+  `);
+  const by = {};
+  rows.forEach((r) => { (by[r.item_id] = by[r.item_id] || {})[r.size] = r.qty; });
+  return by;
+}
+async function sellableItemsById() {
+  const rows = await query('SELECT id, name, tracks_size, srp::float AS srp FROM inventory_items WHERE sellable = true');
+  const by = {};
+  rows.forEach((r) => { by[r.id] = r; });
+  return by;
+}
+// Available to sell for an item+size = on-hand − pending online holds.
+function availFor(stockByItem, pendingByItem, itemId, size) {
+  const s = size || '';
+  const onHand = stockByItem[itemId]?.sizes?.[s] || 0;
+  const pending = pendingByItem[itemId]?.[s] || 0;
+  return Math.max(0, onHand - pending);
+}
+// Build the `uniform` descriptor attached to a store product linked to a
+// sellable item: SRP price, per-size (or total) availability.
+function uniformDescriptor(item, stockByItem, pendingByItem) {
+  if (!item) return null;
+  const d = { inventory_item_id: item.id, tracks_size: !!item.tracks_size, srp: item.srp != null ? Number(item.srp) : null };
+  if (item.tracks_size) {
+    const sizes = {};
+    SIZE_LIST.forEach((s) => { const a = availFor(stockByItem, pendingByItem, item.id, s); if (a > 0) sizes[s] = a; });
+    d.stock_by_size = sizes;
+    d.stock = Object.values(sizes).reduce((a, b) => a + b, 0);
+  } else {
+    d.stock = availFor(stockByItem, pendingByItem, item.id, '');
+  }
+  return d;
+}
+// Deduct / restore stock by writing OUT / IN transactions.
+async function writeStockTxns(client, moves, type, note, userId) {
+  for (const m of moves) {
+    if (!m.inventory_item_id || !m.qty) continue;
+    await client.query(
+      `INSERT INTO inventory_txns (item_id, size, qty, type, notes, txn_date, recorded_by)
+       VALUES ($1,$2,$3,$4,$5,CURRENT_DATE,$6)`,
+      [m.inventory_item_id, m.size || null, m.qty, type, note, userId || null]
+    );
+  }
+}
+
 app.get('/api/store/products', auth, wrap(async (req, res) => {
   const products = await query('SELECT * FROM store_products ORDER BY name');
   const priceRows = await query('SELECT product_id, store_id, price::float AS price FROM store_prices');
@@ -2195,7 +2350,13 @@ app.get('/api/store/products', auth, wrap(async (req, res) => {
   priceRows.forEach((r) => { (byProduct[r.product_id] = byProduct[r.product_id] || {})[r.store_id] = r.price; });
   const variantsByProduct = {};
   variantRows.forEach((v) => { (variantsByProduct[v.product_id] = variantsByProduct[v.product_id] || []).push(v); });
-  res.json(products.map((p) => ({ ...p, prices: byProduct[p.id] || {}, variants: variantsByProduct[p.id] || [] })));
+  const sellable = await sellableItemsById();
+  const stockByItem = await uniformStockByItem();
+  const pendingByItem = await uniformPendingByItem();
+  res.json(products.map((p) => {
+    const item = p.inventory_item_id ? sellable[p.inventory_item_id] : null;
+    return { ...p, prices: byProduct[p.id] || {}, variants: variantsByProduct[p.id] || [], uniform: uniformDescriptor(item, stockByItem, pendingByItem) };
+  }));
 }));
 
 async function savePrices(productId, prices) {
@@ -2312,29 +2473,58 @@ app.post('/api/store/sales', auth, wrap(async (req, res) => {
   if (!Array.isArray(items) || items.length === 0) return res.status(400).json({ error: 'Add at least one product' });
 
   // Build line items with a snapshot of product/variant name/sku. Prices are
-  // resolved server-side: a variant's own price wins, else the store price.
+  // resolved server-side. A sellable uniform is priced at its SRP and draws on
+  // its live stock (per size); its stock is deducted when the sale is recorded.
+  const sellable = await sellableItemsById();
+  const stockByItem = await uniformStockByItem();
   const lines = [];
+  const needKey = {};   // "itemId|size" -> qty (for stock check)
   let subtotal = 0, discountTotal = 0;
   for (const it of items) {
     const qty = Number(it.qty);
     const disc = Math.max(0, Number(it.discount) || 0);
     if (!it.product_id || !qty || qty <= 0) continue;
-    const prod = await get('SELECT name, sku FROM store_products WHERE id = ?', [it.product_id]);
-    let variant = null;
-    if (it.variant_id) variant = await get('SELECT id, name, sku, price::float AS price FROM store_product_variants WHERE id = ? AND product_id = ?', [it.variant_id, it.product_id]);
-    let price = null;
-    if (variant && variant.price != null) price = variant.price;
-    if (price == null) {
-      const sp = await get('SELECT price::float AS price FROM store_prices WHERE product_id = ? AND store_id = ?', [it.product_id, store_id]);
-      price = sp ? sp.price : (Number(it.unit_price) || 0);
+    const prod = await get('SELECT name, sku, inventory_item_id FROM store_products WHERE id = ?', [it.product_id]);
+    const item = prod?.inventory_item_id ? sellable[prod.inventory_item_id] : null;
+    let price = null, name = prod?.name || '', sku = prod?.sku || null;
+    let variantId = null, size = null, invItemId = null;
+    if (item) {
+      // Sellable uniform: SRP price + size.
+      price = item.srp != null ? Number(item.srp) : (Number(it.unit_price) || 0);
+      invItemId = item.id;
+      if (item.tracks_size) {
+        size = (it.size || '').toString().trim();
+        if (!size) return res.status(400).json({ error: `Select a size for ${prod.name}.` });
+        name = `${prod.name} — ${size}`;
+      }
+      needKey[`${item.id}|${size || ''}`] = (needKey[`${item.id}|${size || ''}`] || 0) + qty;
+    } else {
+      let variant = null;
+      if (it.variant_id) variant = await get('SELECT id, name, sku, price::float AS price FROM store_product_variants WHERE id = ? AND product_id = ?', [it.variant_id, it.product_id]);
+      if (variant && variant.price != null) price = variant.price;
+      if (price == null) {
+        const sp = await get('SELECT price::float AS price FROM store_prices WHERE product_id = ? AND store_id = ?', [it.product_id, store_id]);
+        price = sp ? sp.price : (Number(it.unit_price) || 0);
+      }
+      variantId = variant?.id || null;
+      name = variant ? `${prod?.name || ''} — ${variant.name}` : (prod?.name || '');
+      sku = variant?.sku || prod?.sku || null;
     }
-    const name = variant ? `${prod?.name || ''} — ${variant.name}` : (prod?.name || '');
     const lineTotal = Math.max(0, qty * price - disc);
     subtotal += qty * price;
     discountTotal += disc;
-    lines.push({ product_id: it.product_id, variant_id: variant?.id || null, name, sku: variant?.sku || prod?.sku || null, qty, unit_price: price, discount: disc, line_total: lineTotal });
+    lines.push({ product_id: it.product_id, variant_id: variantId, inventory_item_id: invItemId, size, name, sku, qty, unit_price: price, discount: disc, line_total: lineTotal });
   }
   if (lines.length === 0) return res.status(400).json({ error: 'Add at least one valid product line' });
+  // Stock check for uniform lines: requested per item+size must fit on-hand.
+  for (const [k, need] of Object.entries(needKey)) {
+    const [itemId, sz] = k.split('|');
+    const onHand = stockByItem[itemId]?.sizes?.[sz] || 0;
+    if (need > onHand) {
+      const it = sellable[itemId];
+      return res.status(409).json({ error: `Not enough stock for ${it?.name || 'item'}${sz ? ` (size ${sz})` : ''} — only ${onHand} in stock.` });
+    }
+  }
   discountTotal += orderDiscount; // line discounts + order-level discount
   const total = Math.max(0, subtotal - discountTotal);
 
@@ -2349,11 +2539,14 @@ app.post('/api/store/sales', auth, wrap(async (req, res) => {
     const saleId = saleRes.rows[0].id;
     for (const l of lines) {
       await client.query(
-        `INSERT INTO store_sale_items (sale_id, product_id, variant_id, name, sku, qty, unit_price, discount, line_total)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-        [saleId, l.product_id, l.variant_id, l.name, l.sku, l.qty, l.unit_price, l.discount, l.line_total]
+        `INSERT INTO store_sale_items (sale_id, product_id, variant_id, name, sku, qty, unit_price, discount, line_total, size, inventory_item_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+        [saleId, l.product_id, l.variant_id, l.name, l.sku, l.qty, l.unit_price, l.discount, l.line_total, l.size, l.inventory_item_id]
       );
     }
+    // Deduct uniform stock (one shared pool across POS / Reseller / Online).
+    await writeStockTxns(client, lines.filter((l) => l.inventory_item_id).map((l) => ({ inventory_item_id: l.inventory_item_id, size: l.size, qty: l.qty })),
+      'out', `POS sale #${saleId}`, req.user.id);
     await client.query('COMMIT');
     res.status(201).json({ id: saleId, subtotal, discount: discountTotal, total });
   } catch (e) {
@@ -2629,8 +2822,6 @@ async function buildPublicCatalog() {
     ORDER BY COALESCE(p.category, 'zzz'), p.name
   `);
   if (!products.length) return [];
-  const onHand = await inventoryOnHand();
-  const reserved = await pendingReserved();
   const online = await get("SELECT id FROM stores WHERE lower(name) = 'online' LIMIT 1");
   const onlineId = online ? online.id : null;
   const priceRows = await query('SELECT product_id, store_id, price::float AS price FROM store_prices');
@@ -2639,18 +2830,31 @@ async function buildPublicCatalog() {
   const variantRows = await query('SELECT id, product_id, name, price::float AS price FROM store_product_variants ORDER BY id');
   const variantsByProduct = {};
   variantRows.forEach((v) => { (variantsByProduct[v.product_id] = variantsByProduct[v.product_id] || []).push(v); });
+  const sellable = await sellableItemsById();
+  const stockByItem = await uniformStockByItem();
+  const pendingByItem = await uniformPendingByItem();
+  const totalAvail = (id) => {
+    const oh = stockByItem[id]?.total || 0;
+    const pend = Object.values(pendingByItem[id] || {}).reduce((a, b) => a + b, 0);
+    return Math.max(0, oh - pend);
+  };
   return products.map((p) => {
+    const item = sellable[p.inventory_item_id];
+    const base = { id: p.id, inventory_item_id: p.inventory_item_id, name: p.name, category: p.category || null, description: p.description || null, uom: p.uom };
+    if (item) {
+      // Sellable uniform → SRP price; per-size availability when size-tracked.
+      const srp = item.srp != null ? Number(item.srp) : pickPublicPrice(pricesByProduct[p.id], onlineId);
+      if (item.tracks_size) {
+        const sizes = [];
+        SIZE_LIST.forEach((s) => { const a = availFor(stockByItem, pendingByItem, item.id, s); if (a > 0) sizes.push({ size: s, available: a }); });
+        return { ...base, price: srp, tracks_size: true, sizes, available: sizes.reduce((a, s) => a + s.available, 0), variants: [] };
+      }
+      return { ...base, price: srp, tracks_size: false, sizes: null, available: availFor(stockByItem, pendingByItem, item.id, ''), variants: [] };
+    }
+    // Linked but not marked sellable → legacy behaviour (online price, store variants).
     const price = pickPublicPrice(pricesByProduct[p.id], onlineId);
-    const available = Math.max(0, (onHand[p.inventory_item_id] || 0) - (reserved[p.inventory_item_id] || 0));
     return {
-      id: p.id,
-      inventory_item_id: p.inventory_item_id,
-      name: p.name,
-      category: p.category || null,
-      description: p.description || null,
-      uom: p.uom,
-      price,
-      available,
+      ...base, price, tracks_size: false, sizes: null, available: totalAvail(p.inventory_item_id),
       variants: (variantsByProduct[p.id] || []).map((v) => ({ id: v.id, name: v.name, price: v.price != null ? Number(v.price) : price })),
     };
   });
@@ -2689,35 +2893,44 @@ app.post('/api/public/orders', publicOrderGuard, wrap(async (req, res) => {
   const byId = {};
   catalog.forEach((p) => { byId[p.id] = p; });
 
-  const needByItem = {};  // inventory_item_id -> total requested across cart
+  const needKey = {};   // "itemId|size" -> qty requested
+  const availKey = {};  // "itemId|size" -> available
   const lines = [];
   for (const raw of items) {
     const prod = byId[Number(raw.product_id)];
     const qty = Math.floor(Number(raw.quantity) || 0);
     if (!prod) return res.status(400).json({ error: 'One of the items is no longer available.' });
     if (qty <= 0) return res.status(400).json({ error: `Enter a quantity for ${prod.name}.` });
-    let variant = null;
-    if (raw.variant_id) {
-      variant = prod.variants.find((v) => v.id === Number(raw.variant_id));
-      if (!variant) return res.status(400).json({ error: `That option for ${prod.name} is no longer available.` });
+    let size = null, variantId = null, unit = prod.price, suffix = '';
+    if (prod.tracks_size) {
+      size = (raw.size || '').toString().trim();
+      const so = (prod.sizes || []).find((s) => s.size === size);
+      if (!size || !so) return res.status(400).json({ error: `Please choose an available size for ${prod.name}.` });
+      availKey[`${prod.inventory_item_id}|${size}`] = so.available;
+      suffix = ` — ${size}`;
+    } else if (raw.variant_id && prod.variants && prod.variants.length) {
+      const v = prod.variants.find((x) => x.id === Number(raw.variant_id));
+      if (!v) return res.status(400).json({ error: `That option for ${prod.name} is no longer available.` });
+      variantId = v.id; unit = v.price; suffix = ` — ${v.name}`;
+      availKey[`${prod.inventory_item_id}|`] = prod.available;
+    } else {
+      availKey[`${prod.inventory_item_id}|`] = prod.available;
     }
-    const unit = variant ? variant.price : prod.price;
+    const k = `${prod.inventory_item_id}|${size || ''}`;
+    needKey[k] = (needKey[k] || 0) + qty;
     lines.push({
-      product_id: prod.id,
-      variant_id: variant ? variant.id : null,
-      inventory_item_id: prod.inventory_item_id,
-      description: variant ? `${prod.name} — ${variant.name}` : prod.name,
-      quantity: qty,
-      unit_price: unit != null ? unit : 0,
+      product_id: prod.id, variant_id: variantId, inventory_item_id: prod.inventory_item_id, size,
+      description: `${prod.name}${suffix}`,
+      quantity: qty, unit_price: unit != null ? unit : 0,
       line_total: +(qty * (unit != null ? unit : 0)).toFixed(2),
     });
-    needByItem[prod.inventory_item_id] = (needByItem[prod.inventory_item_id] || 0) + qty;
   }
-  // Stock check: requested per inventory item must fit its available count.
-  for (const p of catalog) {
-    const need = needByItem[p.inventory_item_id];
-    if (need && need > p.available) {
-      return res.status(409).json({ error: `Only ${p.available} of ${p.name} available right now.` });
+  // Stock check: requested per item+size must fit availability.
+  for (const [k, need] of Object.entries(needKey)) {
+    const avail = availKey[k];
+    if (avail != null && need > avail) {
+      const sz = k.split('|')[1];
+      return res.status(409).json({ error: `Not enough stock${sz ? ` (size ${sz})` : ''} — only ${avail} available.` });
     }
   }
   const total = lines.reduce((a, l) => a + l.line_total, 0);
@@ -2733,9 +2946,9 @@ app.post('/api/public/orders', publicOrderGuard, wrap(async (req, res) => {
     const orderId = ord.rows[0].id;
     for (const l of lines) {
       await client.query(
-        `INSERT INTO public_order_items (order_id, product_id, variant_id, inventory_item_id, description, quantity, unit_price, line_total)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-        [orderId, l.product_id, l.variant_id, l.inventory_item_id, l.description, l.quantity, l.unit_price, l.line_total]
+        `INSERT INTO public_order_items (order_id, product_id, variant_id, inventory_item_id, size, description, quantity, unit_price, line_total)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [orderId, l.product_id, l.variant_id, l.inventory_item_id, l.size, l.description, l.quantity, l.unit_price, l.line_total]
       );
     }
     await client.query('COMMIT');
@@ -2786,15 +2999,8 @@ app.post('/api/public-orders/:id/confirm', auth, admin, wrap(async (req, res) =>
     if (!ord) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Order not found' }); }
     if (ord.status !== 'pending') { await client.query('ROLLBACK'); return res.status(400).json({ error: `Order is already ${ord.status}.` }); }
     const items = (await client.query('SELECT * FROM public_order_items WHERE order_id = $1', [req.params.id])).rows;
-    const today = new Date().toISOString().slice(0, 10);
-    for (const it of items) {
-      if (!it.inventory_item_id) continue;
-      await client.query(
-        `INSERT INTO inventory_txns (item_id, size, qty, type, notes, txn_date, recorded_by)
-         VALUES ($1, NULL, $2, 'out', $3, $4, $5)`,
-        [it.inventory_item_id, it.quantity, `Online order #${ord.id} — ${ord.customer_name}`, today, req.user.id || null]
-      );
-    }
+    await writeStockTxns(client, items.map((it) => ({ inventory_item_id: it.inventory_item_id, size: it.size, qty: it.quantity })),
+      'out', `Online order #${ord.id} — ${ord.customer_name}`, req.user.id);
     await client.query("UPDATE public_orders SET status = 'confirmed', confirmed_by = $1, confirmed_at = now() WHERE id = $2", [req.user.id || null, req.params.id]);
     await client.query('COMMIT');
     res.json({ ok: true });

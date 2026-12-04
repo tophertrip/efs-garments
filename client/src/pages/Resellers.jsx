@@ -113,7 +113,7 @@ function ResellerModal({ reseller, areas, onClose, onSaved }) {
 // ---------------------------------------------------------------------------
 // Order add / edit modal
 // ---------------------------------------------------------------------------
-const blankItem = () => ({ description: '', quantity: 1, unit_price: '', discount: 0 });
+const blankItem = () => ({ description: '', quantity: 1, unit_price: '', discount: 0, product_id: null, size: null });
 
 // POS-style searchable product picker: type to filter, click a row to add it.
 function ProductPicker({ options, onPick }) {
@@ -170,9 +170,19 @@ function OrderModal({ order, resellers, defaultResellerId, onClose, onSaved }) {
     const priceOf = (prices) => { const v = Object.values(prices || {}).find((x) => x != null); return v != null ? Number(v) : null; };
     const opts = [];
     products.forEach((p) => {
+      if (p.uniform) {
+        // Sellable uniform → SRP price, drawn from live stock (per size).
+        const u = p.uniform;
+        if (u.tracks_size) {
+          Object.entries(u.stock_by_size || {}).forEach(([sz, q]) => opts.push({ label: `${p.name} — ${sz} (${q} in stock)`, desc: `${p.name} — ${sz}`, price: u.srp, product_id: p.id, size: sz }));
+        } else if (u.stock > 0) {
+          opts.push({ label: `${p.name} (${u.stock} in stock)`, desc: p.name, price: u.srp, product_id: p.id, size: null });
+        }
+        return;
+      }
       const base = priceOf(p.prices);
-      if (p.variants?.length) p.variants.forEach((v) => opts.push({ label: `${p.name} — ${v.name}`, price: v.price != null ? Number(v.price) : base }));
-      else opts.push({ label: p.name, price: base });
+      if (p.variants?.length) p.variants.forEach((v) => opts.push({ label: `${p.name} — ${v.name}`, desc: `${p.name} — ${v.name}`, price: v.price != null ? Number(v.price) : base, product_id: p.id, size: null }));
+      else opts.push({ label: p.name, desc: p.name, price: base, product_id: p.id, size: null });
     });
     return opts;
   }, [products]);
@@ -185,7 +195,7 @@ function OrderModal({ order, resellers, defaultResellerId, onClose, onSaved }) {
       setOrderDiscount(full.order_discount || 0);
       setDeliveryCharge(full.delivery_charge || 0);
       if (full.items?.length) {
-        setItems(full.items.map((it) => ({ description: it.description || '', quantity: it.quantity, unit_price: it.unit_price, discount: it.discount })));
+        setItems(full.items.map((it) => ({ description: it.description || '', quantity: it.quantity, unit_price: it.unit_price, discount: it.discount, product_id: it.product_id || null, size: it.size || null })));
       } else if (Number(full.total_amount) > 0) {
         // Legacy order with no line items — seed one row so the total is preserved.
         const q = Number(full.quantity) || 1;
@@ -205,9 +215,9 @@ function OrderModal({ order, resellers, defaultResellerId, onClose, onSaved }) {
   const removeItem = (i) => setItems((arr) => arr.filter((_, idx) => idx !== i));
   // Add a product chosen from the searchable picker; bump qty if it is already in the list.
   const addProductLine = (o) => setItems((arr) => {
-    const i = arr.findIndex((it) => it.description === o.label);
+    const i = arr.findIndex((it) => it.product_id != null && it.product_id === o.product_id && (it.size || null) === (o.size || null));
     if (i >= 0) return arr.map((it, idx) => (idx === i ? { ...it, quantity: (Number(it.quantity) || 0) + 1 } : it));
-    return [...arr, { description: o.label, quantity: 1, unit_price: o.price ?? '', discount: 0 }];
+    return [...arr, { description: o.desc || o.label, quantity: 1, unit_price: o.price ?? '', discount: 0, product_id: o.product_id ?? null, size: o.size ?? null }];
   });
 
   async function submit(e) {
@@ -222,7 +232,7 @@ function OrderModal({ order, resellers, defaultResellerId, onClose, onSaved }) {
         reseller_id: Number(form.reseller_id),
         order_discount: Number(orderDiscount) || 0,
         delivery_charge: Number(deliveryCharge) || 0,
-        items: clean.map((it) => ({ description: it.description, quantity: Number(it.quantity) || 0, unit_price: Number(it.unit_price) || 0, discount: Number(it.discount) || 0 })),
+        items: clean.map((it) => ({ description: it.description, quantity: Number(it.quantity) || 0, unit_price: Number(it.unit_price) || 0, discount: Number(it.discount) || 0, product_id: it.product_id || null, size: it.size || null })),
       };
       if (editing) await api.put(`/reseller-orders/${order.id}`, payload);
       else await api.post('/reseller-orders', payload);

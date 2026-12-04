@@ -465,3 +465,15 @@ CREATE INDEX IF NOT EXISTS idx_public_order_items_order ON public_order_items(or
 ALTER TABLE inventory_txns ADD COLUMN IF NOT EXISTS unit_cost NUMERIC(10,2);
 ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS srp NUMERIC(10,2);
 ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS sellable BOOLEAN NOT NULL DEFAULT false;
+
+-- ---------------------------------------------------------------------------
+-- Inventory Phase 2 — sell finished-good uniforms across POS / Reseller /
+-- Online with per-size stock drawn from one shared inventory pool. Sale lines
+-- carry the size sold + the inventory item so each channel can deduct stock.
+-- ---------------------------------------------------------------------------
+ALTER TABLE store_sale_items ADD COLUMN IF NOT EXISTS size TEXT;
+ALTER TABLE store_sale_items ADD COLUMN IF NOT EXISTS inventory_item_id INTEGER REFERENCES inventory_items(id);
+ALTER TABLE public_order_items ADD COLUMN IF NOT EXISTS size TEXT;
+ALTER TABLE reseller_order_items ADD COLUMN IF NOT EXISTS product_id INTEGER REFERENCES store_products(id);
+ALTER TABLE reseller_order_items ADD COLUMN IF NOT EXISTS size TEXT;
+ALTER TABLE reseller_order_items ADD COLUMN IF NOT EXISTS inventory_item_id INTEGER REFERENCES inventory_items(id);

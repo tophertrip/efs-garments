@@ -27,17 +27,19 @@ export default function PublicOrder() {
   const total = useMemo(() => cart.reduce((a, l) => a + l.unit_price * l.quantity, 0), [cart]);
   const cartQty = useMemo(() => cart.reduce((a, l) => a + l.quantity, 0), [cart]);
 
-  function addToCart(p, variantId, qty) {
+  function addToCart(p, { variantId, size } = {}, qty = 1) {
     const variant = variantId ? p.variants.find((v) => v.id === Number(variantId)) : null;
     const unit = variant ? variant.price : p.price;
-    const name = variant ? `${p.name} — ${variant.name}` : p.name;
-    const key = `${p.id}:${variantId || 0}`;
+    // Per-size availability for size-tracked uniforms; else product-level.
+    const sizeAvail = size ? (p.sizes || []).find((s) => s.size === size)?.available ?? 0 : p.available;
+    const name = size ? `${p.name} — ${size}` : (variant ? `${p.name} — ${variant.name}` : p.name);
+    const key = `${p.id}:${variantId || 0}:${size || ''}`;
     setCart((c) => {
       const existing = c.find((l) => l.key === key);
       const want = (existing ? existing.quantity : 0) + qty;
-      const capped = Math.min(want, p.available);
+      const capped = Math.min(want, sizeAvail);
       if (existing) return c.map((l) => (l.key === key ? { ...l, quantity: capped } : l));
-      return [...c, { key, product_id: p.id, variant_id: variant ? variant.id : null, name, unit_price: unit || 0, quantity: capped, available: p.available }];
+      return [...c, { key, product_id: p.id, variant_id: variant ? variant.id : null, size: size || null, name, unit_price: unit || 0, quantity: capped, available: sizeAvail }];
     });
   }
   function setQty(key, qty) {
@@ -55,7 +57,7 @@ export default function PublicOrder() {
     try {
       const res = await api.post('/public/orders', {
         customer_name: form.customer_name, contact: form.contact, area: form.area, notes: form.notes, website: form.website,
-        items: cart.map((l) => ({ product_id: l.product_id, variant_id: l.variant_id, quantity: l.quantity })),
+        items: cart.map((l) => ({ product_id: l.product_id, variant_id: l.variant_id, size: l.size, quantity: l.quantity })),
       });
       setDone(res.id);
     } catch (e) {
@@ -159,9 +161,15 @@ export default function PublicOrder() {
 
 function ProductCard({ product: p, onAdd }) {
   const [variantId, setVariantId] = useState('');
+  const [size, setSize] = useState('');
   const [qty, setQty] = useState(1);
+  const bySize = p.tracks_size;
   const out = p.available <= 0;
+  // Max selectable qty = chosen size's stock (size-tracked) else product stock.
+  const sizeAvail = bySize ? ((p.sizes || []).find((s) => s.size === size)?.available ?? 0) : p.available;
   const price = variantId ? (p.variants.find((v) => v.id === Number(variantId))?.price ?? p.price) : p.price;
+  const needsChoice = (bySize && !size) || (!bySize && p.variants.length > 0 && !variantId);
+  const cap = (bySize ? (size ? sizeAvail : 1) : p.available) || 1;
   return (
     <div className={`bg-white rounded-xl border border-gray-100 p-3 flex flex-col ${out ? 'opacity-60' : ''}`}>
       <div className="flex-1">
@@ -169,12 +177,19 @@ function ProductCard({ product: p, onAdd }) {
         {p.description && <div className="text-xs text-gray-400 mt-0.5 line-clamp-2">{p.description}</div>}
         <div className="mt-1 text-lg font-extrabold text-navy">{price != null ? peso(price) : '—'}</div>
         <div className={`text-xs mt-0.5 ${out ? 'text-red-500 font-semibold' : 'text-emerald-600'}`}>
-          {out ? 'Out of stock' : `${p.available} available`}
+          {out ? 'Out of stock' : (bySize ? `${p.available} available${size ? ` · ${sizeAvail} in ${size}` : ''}` : `${p.available} available`)}
         </div>
       </div>
       {!out && (
         <div className="mt-2 space-y-2">
-          {p.variants.length > 0 && (
+          {bySize && (
+            <select value={size} onChange={(e) => { setSize(e.target.value); setQty(1); }}
+              className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm">
+              <option value="">Choose size…</option>
+              {(p.sizes || []).map((s) => <option key={s.size} value={s.size}>{s.size} · {s.available} in stock</option>)}
+            </select>
+          )}
+          {!bySize && p.variants.length > 0 && (
             <select value={variantId} onChange={(e) => setVariantId(e.target.value)}
               className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm">
               <option value="">Choose option…</option>
@@ -182,17 +197,16 @@ function ProductCard({ product: p, onAdd }) {
             </select>
           )}
           <div className="flex items-center gap-2">
-            <input type="number" min="1" max={p.available} value={qty}
-              onChange={(e) => setQty(Math.max(1, Math.min(Number(e.target.value) || 1, p.available)))}
+            <input type="number" min="1" max={cap} value={qty}
+              onChange={(e) => setQty(Math.max(1, Math.min(Number(e.target.value) || 1, cap)))}
               className="w-16 text-right border border-gray-200 rounded-lg px-2 py-1.5 text-sm" />
-            <button type="button"
-              disabled={p.variants.length > 0 && !variantId}
-              onClick={() => onAdd(p, variantId, qty)}
+            <button type="button" disabled={needsChoice}
+              onClick={() => onAdd(p, { variantId, size: size || null }, qty)}
               className="flex-1 bg-navy text-white text-sm font-semibold rounded-lg py-1.5 hover:opacity-90 disabled:opacity-40">
               Add
             </button>
           </div>
-          {p.variants.length > 0 && !variantId && <div className="text-[11px] text-gray-400">Select an option first</div>}
+          {needsChoice && <div className="text-[11px] text-gray-400">{bySize ? 'Select a size first' : 'Select an option first'}</div>}
         </div>
       )}
     </div>
