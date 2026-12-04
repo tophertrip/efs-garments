@@ -34,20 +34,6 @@ function MockupPreview({ url }) {
   );
 }
 
-// Compact mockup thumbnail for the top-right of the project header. Renders
-// nothing when there's no photo or the link isn't a direct image.
-function HeaderMockupThumb({ url }) {
-  const [broken, setBroken] = useState(false);
-  if (!url || broken) return null;
-  return (
-    <a href={url} target="_blank" rel="noreferrer" title="Open sample / mockup photo"
-       className="block shrink-0 print:hidden">
-      <img src={url} alt="Sample / mockup" onError={() => setBroken(true)}
-           className="h-20 w-20 rounded-lg object-cover border border-gray-200 bg-cloud shadow-sm hover:ring-2 hover:ring-gold transition" />
-    </a>
-  );
-}
-
 function Timeline({ project }) {
   const currentIdx = STAGE_KEYS.indexOf(project.status);
   // Map each stage to the most recent log entry that moved INTO it.
@@ -199,8 +185,7 @@ export default function ProjectDetail() {
             <p className="text-gray-600 mt-0.5">{project.customer_name}</p>
           )}
         </div>
-        <div className="flex items-start gap-3">
-          <div className="flex items-center gap-2 flex-wrap justify-end print:hidden">
+        <div className="flex items-center gap-2 flex-wrap print:hidden">
           <Button variant="outline" onClick={() => navigate(`/projects/${id}/soa`)}>🧾 SOA</Button>
           <Button variant="outline" onClick={() => window.print()}>🖨️ Print / PDF</Button>
           {isAdmin && (
@@ -222,8 +207,6 @@ export default function ProjectDetail() {
             </Button>
           )}
           {!next && <span className="px-4 py-2 rounded-lg bg-emerald-100 text-emerald-800 font-semibold text-sm">💰 Paid — complete</span>}
-          </div>
-          <HeaderMockupThumb url={project.mockup_url} />
         </div>
       </div>
 

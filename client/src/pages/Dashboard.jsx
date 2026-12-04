@@ -22,17 +22,33 @@ function StatCard({ label, value, tone }) {
   );
 }
 
+// Small sample/mockup thumbnail; renders nothing when there's no photo or the
+// link isn't a direct image.
+function CardThumb({ url }) {
+  const [broken, setBroken] = useState(false);
+  if (!url || broken) return null;
+  return (
+    <img src={url} alt="" loading="lazy" onError={() => setBroken(true)}
+         className="h-12 w-12 shrink-0 rounded-md object-cover border border-gray-200 bg-cloud" />
+  );
+}
+
 function KanbanCard({ project, onClick }) {
   return (
     <button
       onClick={onClick}
       className="w-full text-left bg-white rounded-lg border border-gray-200 p-3 shadow-sm hover:shadow-md hover:border-gold transition"
     >
-      <div className="flex items-center justify-between mb-1">
-        <span className="text-xs font-bold text-navy">{project.job_order_number}</span>
-        {project.priority !== 'normal' && <PriorityBadge priority={project.priority} />}
+      <div className="flex items-start gap-2">
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center justify-between mb-1 gap-1">
+            <span className="text-xs font-bold text-navy">{project.job_order_number}</span>
+            {project.priority !== 'normal' && <PriorityBadge priority={project.priority} />}
+          </div>
+          <div className="text-sm font-semibold text-gray-800 truncate">{project.project_name || project.customer_company || project.customer_name}</div>
+        </div>
+        <CardThumb url={project.mockup_url} />
       </div>
-      <div className="text-sm font-semibold text-gray-800 truncate">{project.project_name || project.customer_company || project.customer_name}</div>
       <div className="mt-2 flex items-center justify-between">
         <CategoryBadge category={project.category} />
         <span className="text-xs text-gray-500">Qty {project.quantity}</span>
