@@ -49,9 +49,11 @@ export const INVENTORY_CATEGORIES = ['Raw Materials', 'Accessories', 'Packaging'
 // Inventory is organised into two top-level groups (tabs). Each groups several
 // categories; the item list + category chips are scoped to the active group.
 export const INVENTORY_GROUPS = [
-  { key: 'raw', label: 'Raw Materials', icon: '🧵', categories: ['Raw Materials', 'Accessories', 'Packaging', 'Office Supplies'] },
-  { key: 'uniforms', label: 'Uniforms', icon: '👕', categories: ['Uniforms', 'Plain Uniforms'] },
+  { key: 'raw', label: 'Raw Materials', icon: '🧵', sizes: false, categories: ['Raw Materials', 'Accessories', 'Packaging', 'Office Supplies'] },
+  { key: 'uniforms', label: 'Uniforms', icon: '👕', sizes: true, categories: ['Uniforms', 'Plain Uniforms'] },
 ];
+// Categories that track stock by size (only the Uniforms group).
+export const SIZED_CATEGORIES = INVENTORY_GROUPS.filter((g) => g.sizes).flatMap((g) => g.categories);
 
 // Expense categories (garments manufacturing) + a color per category for charts.
 export const EXPENSE_CATEGORIES = [

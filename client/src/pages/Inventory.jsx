@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { useAuth } from '../auth';
-import { SIZES, INVENTORY_CATEGORIES, INVENTORY_GROUPS, fmtDate, peso } from '../constants';
+import { SIZES, INVENTORY_CATEGORIES, INVENTORY_GROUPS, SIZED_CATEGORIES, fmtDate, peso } from '../constants';
 import { parseCsv, downloadText } from '../csv';
 import { Card, Spinner, Button, Modal, Field, Input, Select, ConfirmDialog } from '../components';
 import LowStockCard from '../LowStock';
@@ -24,13 +24,16 @@ function ItemModal({ item, defaultCategory, onClose, onSaved }) {
   const [error, setError] = useState('');
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
 
+  const sized = SIZED_CATEGORIES.includes(form.category); // only Uniforms track sizes
+
   async function submit(e) {
     e.preventDefault();
     if (!form.name.trim()) { setError('Name is required'); return; }
     setBusy(true);
     try {
-      if (editing) await api.put(`/inventory/items/${item.id}`, form);
-      else await api.post('/inventory/items', form);
+      const payload = { ...form, tracks_size: sized ? form.tracks_size : false };
+      if (editing) await api.put(`/inventory/items/${item.id}`, payload);
+      else await api.post('/inventory/items', payload);
       onSaved(); onClose();
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   }
@@ -49,10 +52,12 @@ function ItemModal({ item, defaultCategory, onClose, onSaved }) {
         </div>
         <div className="grid grid-cols-2 gap-3 items-end">
           <Field label="Low-stock alert ≤"><Input type="number" min="0" value={form.low_stock_threshold} onChange={(e) => set('low_stock_threshold', e.target.value)} /></Field>
-          <label className="flex items-center gap-2 text-sm text-gray-700 pb-2">
-            <input type="checkbox" className="h-4 w-4 accent-navy" checked={form.tracks_size} onChange={(e) => set('tracks_size', e.target.checked)} />
-            Track by size (XS–XXXL)
-          </label>
+          {sized && (
+            <label className="flex items-center gap-2 text-sm text-gray-700 pb-2">
+              <input type="checkbox" className="h-4 w-4 accent-navy" checked={form.tracks_size} onChange={(e) => set('tracks_size', e.target.checked)} />
+              Track by size (XS–XXXL)
+            </label>
+          )}
         </div>
         {/* Finished good (Uniform) — carries a selling price (SRP) */}
         <div className="rounded-lg border border-gray-200 bg-cloud/40 p-3">
@@ -283,6 +288,7 @@ export default function Inventory() {
   const groupCount = (g) => items.filter((i) => g.categories.includes(i.category)).length;
   const inGroup = items.filter((i) => activeGroup.categories.includes(i.category));
   const shown = cat ? inGroup.filter((i) => i.category === cat) : inGroup;
+  const showSizes = !!activeGroup.sizes; // sizes only matter on the Uniforms tab
   const cellCls = (stock, threshold) => (stock <= threshold ? 'text-red-600 font-bold' : 'text-gray-800');
 
   return (
@@ -354,18 +360,18 @@ export default function Inventory() {
               <tr>
                 <th className="px-4 py-3 font-semibold">Item</th>
                 <th className="px-3 py-3 font-semibold">Category</th>
-                {SIZES.map((s) => <th key={s} className="px-2 py-3 font-semibold text-center">{s}</th>)}
+                {showSizes && SIZES.map((s) => <th key={s} className="px-2 py-3 font-semibold text-center">{s}</th>)}
                 <th className="px-3 py-3 font-semibold text-center">Total</th>
                 {canManage && <th className="px-2 py-3 print:hidden" />}
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
-              {shown.length === 0 && <tr><td colSpan={SIZES.length + 4} className="text-center text-gray-400 py-10">No items{cat ? ' in this category' : ''}.</td></tr>}
+              {shown.length === 0 && <tr><td colSpan={(showSizes ? SIZES.length : 0) + 4} className="text-center text-gray-400 py-10">No items{cat ? ' in this category' : ''}.</td></tr>}
               {shown.map((it) => (
                 <tr key={it.id} className="hover:bg-cloud">
                   <td className="px-4 py-3 font-semibold text-navy whitespace-nowrap">{it.name}<span className="text-gray-400 font-normal text-xs"> · {it.unit}</span></td>
                   <td className="px-3 py-3 text-gray-600 whitespace-nowrap">{it.category}</td>
-                  {SIZES.map((s) => (
+                  {showSizes && SIZES.map((s) => (
                     <td key={s} className="px-2 py-3 text-center">
                       {it.tracks_size ? <span className={cellCls(it.sizes[s] || 0, it.low_stock_threshold)}>{it.sizes[s] || 0}</span> : <span className="text-gray-300">—</span>}
                     </td>
