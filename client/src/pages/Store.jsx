@@ -772,7 +772,11 @@ function Products({ products, stores, reload }) {
               {shown.map((p) => (
                 <tr key={p.id} className="hover:bg-cloud">
                   <td className="px-4 py-3 font-mono text-xs text-gray-500 whitespace-nowrap">{p.sku || '—'}</td>
-                  <td className="px-4 py-3 font-semibold text-navy">{p.name}{p.variants?.length > 0 && <span className="ml-2 text-[11px] font-semibold text-navy bg-cloud rounded-full px-2 py-0.5">{p.variants.length} variants</span>}{p.description && <div className="text-xs font-normal text-gray-400 max-w-[240px] truncate" title={p.description}>{p.description}</div>}</td>
+                  <td className="px-4 py-3 font-semibold text-navy">
+                    <button type="button" onClick={() => setEditProduct(p)} className="text-left text-navy hover:text-gold hover:underline" title="Click to edit">{p.name}</button>
+                    {p.variants?.length > 0 && <span className="ml-2 text-[11px] font-semibold text-navy bg-cloud rounded-full px-2 py-0.5">{p.variants.length} variants</span>}
+                    {p.description && <div className="text-xs font-normal text-gray-400 max-w-[240px] truncate" title={p.description}>{p.description}</div>}
+                  </td>
                   <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{p.category || '—'}</td>
                   <td className="px-4 py-3 text-gray-500">{p.uom}</td>
                   <td className="px-4 py-3"><StatusBadge status={p.status} /></td>
