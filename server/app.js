@@ -2166,7 +2166,7 @@ app.get('/api/inventory/txns', auth, wrap(async (req, res) => {
   if (type) { where.push('t.type = ?'); params.push(type); }
   if (category) { where.push('i.category = ?'); params.push(category); }
   const rows = await query(`
-    SELECT t.id, t.size, t.qty, t.type, t.supplier, t.notes, t.txn_date, t.created_at,
+    SELECT t.id, t.size, t.qty, t.type, t.supplier, t.notes, t.reason, t.txn_date, t.created_at,
            i.name AS item_name, i.category, i.unit,
            p.job_order_number, u.name AS recorded_by_name
     FROM inventory_txns t
@@ -2200,6 +2200,40 @@ app.post('/api/inventory/txns', auth, wrap(async (req, res) => {
 app.delete('/api/inventory/txns/:id', auth, invManage, wrap(async (req, res) => {
   await run('DELETE FROM inventory_txns WHERE id = ?', [req.params.id]);
   res.json({ ok: true });
+}));
+
+// Adjust stock to an actual counted quantity. The caller sends the counted
+// amount; the server computes the difference against current on-hand and writes
+// one correcting IN/OUT tagged with a reason (keeps the ledger + audit trail
+// intact). Adjustment INs carry no unit cost, so weighted-average cost is
+// unaffected — an adjustment corrects quantity, not cost.
+app.post('/api/inventory/adjust', auth, wrap(async (req, res) => {
+  const { item_id, reason, notes, txn_date } = req.body;
+  const counted = Number(req.body.counted_qty);
+  if (!item_id) return res.status(400).json({ error: 'Select an item' });
+  if (!Number.isFinite(counted) || counted < 0) return res.status(400).json({ error: 'Counted quantity must be zero or more' });
+  if (!reason || !String(reason).trim()) return res.status(400).json({ error: 'A reason is required' });
+  const item = await get('SELECT * FROM inventory_items WHERE id = ?', [item_id]);
+  if (!item) return res.status(404).json({ error: 'Item not found' });
+  const size = item.tracks_size ? (req.body.size || null) : null;
+  if (item.tracks_size && !size) return res.status(400).json({ error: 'Select a size' });
+
+  const cur = await get(`
+    SELECT COALESCE(SUM(CASE WHEN type = 'in' THEN qty ELSE -qty END), 0)::int AS stock
+    FROM inventory_txns WHERE item_id = ? AND COALESCE(size, '') = ?
+  `, [item_id, size || '']);
+  const current = cur.stock;
+  const delta = Math.round(counted) - current;
+  if (delta === 0) return res.json({ ok: true, delta: 0, current, counted: Math.round(counted) });
+
+  const type = delta > 0 ? 'in' : 'out';
+  const qty = Math.abs(delta);
+  const today = new Date().toISOString().slice(0, 10);
+  const r = await run(`
+    INSERT INTO inventory_txns (item_id, size, qty, type, notes, reason, txn_date, recorded_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
+  `, [item_id, size, qty, type, notes || null, String(reason).trim(), txn_date || today, req.user.id]);
+  res.status(201).json({ ok: true, id: r.rows[0].id, delta, type, qty, current, counted: Math.round(counted) });
 }));
 
 // Bulk-import inventory items from parsed CSV rows. Items are matched by

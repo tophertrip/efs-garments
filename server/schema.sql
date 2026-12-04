@@ -488,3 +488,10 @@ ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS cost NUMERIC(10,2);
 -- Optional email address per user (shown in User Management).
 -- ---------------------------------------------------------------------------
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT;
+
+-- ---------------------------------------------------------------------------
+-- Stock adjustments: a reason tag on a correcting IN/OUT transaction created
+-- by the "Adjust stock" flow (physical count, damage, loss, etc.). NULL for
+-- ordinary purchases (IN) and consumption (OUT).
+-- ---------------------------------------------------------------------------
+ALTER TABLE inventory_txns ADD COLUMN IF NOT EXISTS reason TEXT;

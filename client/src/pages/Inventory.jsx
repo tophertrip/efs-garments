@@ -161,6 +161,98 @@ function TxnModal({ type, items, projects, presetItemId, onClose, onSaved }) {
   );
 }
 
+// Reasons for a stock adjustment (physical count correction, loss, etc.).
+const ADJUST_REASONS = [
+  '📋 Physical count / recount',
+  '💔 Damaged / defective',
+  '❓ Lost / theft',
+  '🎁 Sample / giveaway',
+  '🔄 Found / data correction',
+  '↩️ Return to supplier',
+];
+
+// ---- Adjust stock modal ----------------------------------------------------
+// Set the actual counted quantity; the server computes the +/- correction.
+function AdjustModal({ items, onClose, onSaved }) {
+  const today = new Date().toISOString().slice(0, 10);
+  const [form, setForm] = useState({ item_id: '', size: '', counted_qty: '', reason: ADJUST_REASONS[0], notes: '', txn_date: today });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+  const item = items.find((i) => String(i.id) === String(form.item_id));
+
+  // Current on-hand for the chosen item (+ size when it tracks sizes).
+  const current = !item ? null : item.tracks_size ? (form.size ? (item.sizes?.[form.size] || 0) : null) : (item.total || 0);
+  const countedNum = form.counted_qty === '' ? null : Number(form.counted_qty);
+  const delta = current == null || countedNum == null ? null : Math.round(countedNum) - current;
+
+  async function submit(e) {
+    e.preventDefault();
+    if (!form.item_id) { setError('Select an item'); return; }
+    if (item?.tracks_size && !form.size) { setError('Select a size'); return; }
+    if (form.counted_qty === '' || Number(form.counted_qty) < 0) { setError('Enter the counted quantity (0 or more)'); return; }
+    if (!form.reason) { setError('Pick a reason'); return; }
+    setBusy(true);
+    try {
+      await api.post('/inventory/adjust', {
+        item_id: Number(form.item_id), size: form.size || null,
+        counted_qty: Number(form.counted_qty), reason: form.reason,
+        notes: form.notes, txn_date: form.txn_date,
+      });
+      onSaved(); onClose();
+    } catch (e) { setError(e.message); } finally { setBusy(false); }
+  }
+
+  return (
+    <Modal title="Adjust stock — correct on-hand" onClose={onClose}>
+      <form onSubmit={submit} className="space-y-3">
+        {error && <div className="bg-red-50 text-red-700 text-sm rounded-lg px-3 py-2">{error}</div>}
+        <p className="text-xs text-gray-500">Enter the actual quantity you counted. The system records the difference as a correction — your ledger and valuation stay accurate.</p>
+        <Field label="Item" required>
+          <Select value={form.item_id} onChange={(e) => { set('item_id', e.target.value); set('size', ''); set('counted_qty', ''); }}>
+            <option value="">— Select item —</option>
+            {items.map((i) => <option key={i.id} value={i.id}>{i.name} ({i.category})</option>)}
+          </Select>
+        </Field>
+        <div className="grid grid-cols-2 gap-3">
+          {item?.tracks_size && (
+            <Field label="Size" required>
+              <Select value={form.size} onChange={(e) => set('size', e.target.value)}>
+                <option value="">— Size —</option>
+                {SIZES.map((s) => <option key={s} value={s}>{s}</option>)}
+              </Select>
+            </Field>
+          )}
+          <Field label={`Counted quantity${item ? ` (${item.unit})` : ''}`} required>
+            <Input type="number" min="0" step="1" value={form.counted_qty} onChange={(e) => set('counted_qty', e.target.value)} placeholder="actual on-hand" />
+          </Field>
+        </div>
+        {item && current != null && (
+          <div className="rounded-lg bg-cloud/60 px-3 py-2 text-sm flex items-center gap-4">
+            <span className="text-gray-500">System now: <b className="text-navy">{current}</b></span>
+            {delta != null && delta !== 0 && (
+              <span className={delta > 0 ? 'text-emerald-700 font-semibold' : 'text-orange-700 font-semibold'}>
+                {delta > 0 ? `Will add +${delta}` : `Will remove −${Math.abs(delta)}`}
+              </span>
+            )}
+            {delta === 0 && <span className="text-gray-400">No change</span>}
+          </div>
+        )}
+        <Field label="Reason" required>
+          <Select value={form.reason} onChange={(e) => set('reason', e.target.value)}>
+            {ADJUST_REASONS.map((r) => <option key={r} value={r}>{r}</option>)}
+          </Select>
+        </Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Date"><Input type="date" value={form.txn_date} onChange={(e) => set('txn_date', e.target.value)} /></Field>
+          <Field label="Notes (optional)"><Input value={form.notes} onChange={(e) => set('notes', e.target.value)} placeholder="e.g. counted by Ana" /></Field>
+        </div>
+        <div className="flex justify-end gap-2"><Button type="button" variant="ghost" onClick={onClose}>Cancel</Button><Button variant="gold" disabled={busy}>{busy ? 'Saving…' : 'Save adjustment'}</Button></div>
+      </form>
+    </Modal>
+  );
+}
+
 const TYPE_BADGE = { in: 'bg-emerald-100 text-emerald-700', out: 'bg-orange-100 text-orange-700' };
 
 function downloadCsv(filename, rows) {
@@ -310,6 +402,7 @@ export default function Inventory() {
           <Button variant="outline" onClick={() => window.print()}>🖨️ Print / PDF</Button>
           <Button variant="outline" onClick={() => setModal('in')}>⬇ Log IN</Button>
           <Button variant="outline" onClick={() => setModal('out')}>⬆ Log OUT</Button>
+          <Button variant="outline" onClick={() => setModal('adjust')}>⚖ Adjust</Button>
           {canManage && <Button variant="gold" onClick={() => setModal('item')}>+ New Item</Button>}
         </div>
       </div>
@@ -437,11 +530,14 @@ export default function Inventory() {
               {txns.map((t) => (
                 <tr key={t.id} className="hover:bg-cloud">
                   <td className="px-4 py-3 whitespace-nowrap">{fmtDate(t.txn_date)}</td>
-                  <td className="px-4 py-3"><span className={`text-xs font-bold px-2 py-0.5 rounded-full ${TYPE_BADGE[t.type]}`}>{t.type.toUpperCase()}</span></td>
+                  <td className="px-4 py-3 whitespace-nowrap">
+                    <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${TYPE_BADGE[t.type]}`}>{t.type.toUpperCase()}</span>
+                    {t.reason && <span className="ml-1 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-violet-100 text-violet-700">⚖ ADJ</span>}
+                  </td>
                   <td className="px-4 py-3">{t.item_name}<span className="text-gray-400 text-xs"> · {t.category}</span></td>
                   <td className="px-4 py-3">{t.size || '—'}</td>
                   <td className={`px-4 py-3 font-semibold ${t.type === 'in' ? 'text-emerald-700' : 'text-orange-700'}`}>{t.type === 'in' ? '+' : '−'}{t.qty}</td>
-                  <td className="px-4 py-3 text-gray-600">{t.type === 'in' ? (t.supplier || '—') : (t.job_order_number || '—')}</td>
+                  <td className="px-4 py-3 text-gray-600">{t.reason ? t.reason : (t.type === 'in' ? (t.supplier || '—') : (t.job_order_number || '—'))}</td>
                   <td className="px-4 py-3 text-gray-500 whitespace-nowrap">{t.recorded_by_name || '—'}</td>
                   {canManage && <td className="px-2 py-3 text-right print:hidden"><button onClick={async () => { await api.del(`/inventory/txns/${t.id}`); refresh(); }} className="text-xs text-red-600 hover:underline">🗑</button></td>}
                 </tr>
@@ -453,6 +549,7 @@ export default function Inventory() {
 
       {modal === 'in' && <TxnModal type="in" items={items} projects={projects} onClose={() => setModal(null)} onSaved={refresh} />}
       {modal === 'out' && <TxnModal type="out" items={items} projects={projects} onClose={() => setModal(null)} onSaved={refresh} />}
+      {modal === 'adjust' && <AdjustModal items={items} onClose={() => setModal(null)} onSaved={refresh} />}
       {modal === 'item' && <ItemModal defaultCategory={activeGroup.categories[0]} onClose={() => setModal(null)} onSaved={refresh} />}
       {editItem && <ItemModal item={editItem} onClose={() => setEditItem(null)} onSaved={refresh} />}
       {delItem && (
