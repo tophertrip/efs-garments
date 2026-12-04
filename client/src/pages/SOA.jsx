@@ -20,6 +20,8 @@ export default function SOA() {
 
   const payments = project.payments || [];
   const total = Number(project.total_amount || 0);
+  const deliveryFee = Number(project.delivery_fee || 0);
+  const itemsSubtotal = (project.items || []).reduce((a, it) => a + Number(it.line_total || 0), 0);
   const paid = Number(project.total_paid || 0);
   const balance = Number(project.balance != null ? project.balance : total - paid);
   const customer = project.customer_company || project.customer_name || '—';
@@ -87,6 +89,12 @@ export default function SOA() {
             ))}
           </tbody>
           <tfoot>
+            {deliveryFee > 0 && (
+              <>
+                <tr className="text-gray-500"><td className="px-3 py-2" colSpan={3}>Subtotal</td><td className="px-3 py-2 text-right">{peso(itemsSubtotal)}</td></tr>
+                <tr className="text-gray-500"><td className="px-3 py-2" colSpan={3}>🚚 Delivery fee</td><td className="px-3 py-2 text-right">+ {peso(deliveryFee)}</td></tr>
+              </>
+            )}
             <tr className="border-t-2 border-gray-300 font-bold text-navy">
               <td className="px-3 py-2" colSpan={3}>Total Amount Due</td>
               <td className="px-3 py-2 text-right">{peso(total)}</td>

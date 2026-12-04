@@ -423,6 +423,7 @@ app.post('/api/projects', auth, wrap(async (req, res) => {
   } = req.body;
 
   const { items, totalQty, totalAmount, first } = normalizeItems(req.body);
+  const deliveryFee = Math.max(0, Number(req.body.delivery_fee) || 0);
   if (!customer_id || !category || !target_date) {
     return res.status(400).json({ error: 'customer_id, category and target_date are required' });
   }
@@ -443,12 +444,12 @@ app.post('/api/projects', auth, wrap(async (req, res) => {
   const inserted = await run(`
     INSERT INTO projects
       (job_order_number, project_name, customer_id, category, description, quantity, unit_price,
-       total_amount, target_date, design_notes, remarks, design_file_url, priority, status, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'inquiry', ?)
+       total_amount, delivery_fee, target_date, design_notes, remarks, design_file_url, priority, status, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'inquiry', ?)
     RETURNING id
   `, [
     job_order_number, project_name || null, customer_id, category, first.description, totalQty,
-    first.unit_price || null, totalAmount, target_date, design_notes || null,
+    first.unit_price || null, totalAmount + deliveryFee, deliveryFee, target_date, design_notes || null,
     remarks || null, design_file_url || null, priority || 'normal', createdAt,
   ]);
   const newId = inserted.rows[0].id;
@@ -527,8 +528,11 @@ app.put('/api/projects/:id', auth, wrap(async (req, res) => {
   const merged = { ...existing };
   for (const f of fields) if (f in req.body) merged[f] = req.body[f];
 
-  // Re-derive quantity / unit_price / total from the product line items.
+  const deliveryFee = 'delivery_fee' in req.body ? Math.max(0, Number(req.body.delivery_fee) || 0) : Number(existing.delivery_fee) || 0;
+
+  // Re-derive quantity / unit_price / subtotal from the product line items; delivery fee is added on top.
   let items = null;
+  let subtotal;
   if (Array.isArray(req.body.items) || 'quantity' in req.body || 'unit_price' in req.body || 'description' in req.body) {
     const norm = normalizeItems({ ...req.body, description: merged.description, quantity: merged.quantity, unit_price: merged.unit_price });
     if (norm.items.length) {
@@ -536,10 +540,12 @@ app.put('/api/projects/:id', auth, wrap(async (req, res) => {
       merged.quantity = norm.totalQty;
       merged.unit_price = norm.first.unit_price || null;
       merged.description = norm.first.description;
-      merged.total_amount = norm.totalAmount;
+      subtotal = norm.totalAmount;
     }
   }
-  if (items === null) merged.total_amount = (Number(merged.unit_price) || 0) * (Number(merged.quantity) || 0);
+  if (subtotal === undefined) subtotal = (Number(merged.unit_price) || 0) * (Number(merged.quantity) || 0);
+  merged.delivery_fee = deliveryFee;
+  merged.total_amount = subtotal + deliveryFee;
 
   // Allow correcting the order date (created_at) for back-dated entries.
   const createdAt = (req.body.order_date != null && String(req.body.order_date).trim() !== '') ? new Date(req.body.order_date) : new Date(existing.created_at);
@@ -547,12 +553,12 @@ app.put('/api/projects/:id', auth, wrap(async (req, res) => {
   await run(`
     UPDATE projects SET
       project_name=?, customer_id=?, category=?, description=?, quantity=?, unit_price=?,
-      total_amount=?, target_date=?, design_notes=?, remarks=?, design_file_url=?,
+      total_amount=?, delivery_fee=?, target_date=?, design_notes=?, remarks=?, design_file_url=?,
       priority=?, created_at=?, updated_at=now()
     WHERE id=?
   `, [
     merged.project_name || null, merged.customer_id, merged.category, merged.description, merged.quantity,
-    merged.unit_price, merged.total_amount, merged.target_date, merged.design_notes,
+    merged.unit_price, merged.total_amount, merged.delivery_fee, merged.target_date, merged.design_notes,
     merged.remarks, merged.design_file_url, merged.priority, createdAt, req.params.id,
   ]);
   if (items) await saveProjectItems(req.params.id, items);

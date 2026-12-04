@@ -208,6 +208,7 @@ export default function ProjectDetail() {
               <Detail label="Quantity">{project.quantity}</Detail>
               <Detail label="Target Date"><span className="block">{fmtDate(project.target_date)}</span><DaysLeft targetDate={project.target_date} className="text-xs" /></Detail>
               <Detail label="Unit Price"><Money value={project.unit_price} /></Detail>
+              {Number(project.delivery_fee) > 0 && <Detail label="Delivery Fee"><Money value={project.delivery_fee} /></Detail>}
               <Detail label="Total Amount"><Money value={project.total_amount} className="font-bold text-navy" /></Detail>
               <Detail label="Order Date">{fmtDate(project.created_at)}</Detail>
             </dl>
@@ -224,7 +225,12 @@ export default function ProjectDetail() {
                         <tr key={i}><td className="px-3 py-2">{it.description || '—'}</td><td className="px-3 py-2 text-right">{it.quantity}</td><td className="px-3 py-2 text-right"><Money value={it.unit_price} /></td><td className="px-3 py-2 text-right font-semibold text-navy"><Money value={it.line_total} /></td></tr>
                       ))}
                     </tbody>
-                    <tfoot><tr className="border-t-2 border-gray-200 font-bold text-navy"><td className="px-3 py-2">Total</td><td className="px-3 py-2 text-right">{project.quantity}</td><td /><td className="px-3 py-2 text-right"><Money value={project.total_amount} /></td></tr></tfoot>
+                    <tfoot>
+                      {Number(project.delivery_fee) > 0 && (
+                        <tr className="text-gray-500"><td className="px-3 py-2" colSpan={3}>🚚 Delivery fee</td><td className="px-3 py-2 text-right">+ <Money value={project.delivery_fee} /></td></tr>
+                      )}
+                      <tr className="border-t-2 border-gray-200 font-bold text-navy"><td className="px-3 py-2">Total</td><td className="px-3 py-2 text-right">{project.quantity}</td><td /><td className="px-3 py-2 text-right"><Money value={project.total_amount} /></td></tr>
+                    </tfoot>
                   </table>
                 </div>
               </div>

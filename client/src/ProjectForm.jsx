@@ -27,6 +27,7 @@ export default function ProjectForm({ onClose, onSaved, project }) {
     design_notes: project?.design_notes || '',
     remarks: project?.remarks || '',
     design_file_url: project?.design_file_url || '',
+    delivery_fee: project?.delivery_fee ?? '',
   }));
   const [items, setItems] = useState(() => {
     if (project?.items?.length) return project.items.map((it) => ({ description: it.description || '', quantity: it.quantity ?? '', unit_price: it.unit_price ?? '' }));
@@ -40,6 +41,7 @@ export default function ProjectForm({ onClose, onSaved, project }) {
     if (!project?.id) return;
     api.get(`/projects/${project.id}`).then((full) => {
       if (full.items?.length) setItems(full.items.map((it) => ({ description: it.description || '', quantity: it.quantity ?? '', unit_price: it.unit_price ?? '' })));
+      if (full.delivery_fee != null) setForm((f) => ({ ...f, delivery_fee: Number(full.delivery_fee) || 0 }));
     }).catch(() => {});
   }, [project?.id]);
 
@@ -47,7 +49,9 @@ export default function ProjectForm({ onClose, onSaved, project }) {
   const setItem = (i, k, v) => setItems((its) => its.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
   const addItem = () => setItems((its) => [...its, { description: '', quantity: '', unit_price: '' }]);
   const removeItem = (i) => setItems((its) => (its.length > 1 ? its.filter((_, j) => j !== i) : its));
-  const grandTotal = items.reduce((a, it) => a + (Number(it.quantity) || 0) * (Number(it.unit_price) || 0), 0);
+  const itemsSubtotal = items.reduce((a, it) => a + (Number(it.quantity) || 0) * (Number(it.unit_price) || 0), 0);
+  const deliveryFee = Number(form.delivery_fee) || 0;
+  const grandTotal = itemsSubtotal + deliveryFee;
 
   async function addCustomer() {
     if (!newCustomer.name.trim()) { setError('Customer name is required'); return; }
@@ -97,6 +101,7 @@ export default function ProjectForm({ onClose, onSaved, project }) {
     const payload = {
       ...form,
       customer_id: Number(form.customer_id),
+      delivery_fee: Number(form.delivery_fee) || 0,
       items: validItems.map((it) => ({ description: it.description.trim(), quantity: Number(it.quantity), unit_price: Number(it.unit_price) })),
     };
     try {
@@ -200,8 +205,16 @@ export default function ProjectForm({ onClose, onSaved, project }) {
               </div>
             ))}
           </div>
-          <div className="flex justify-end mt-2 text-sm items-baseline gap-3">
-            <span className="text-gray-500">Grand total</span><span className="font-extrabold text-navy text-base">{peso(grandTotal)}</span>
+          <div className="flex flex-col items-end mt-2 text-sm gap-1">
+            <div className="flex items-baseline gap-3"><span className="text-gray-500">Products subtotal</span><span className="font-semibold text-navy">{peso(itemsSubtotal)}</span></div>
+            <div className="flex items-center gap-2">
+              <span className="text-gray-500">🚚 Delivery fee (optional)</span>
+              <Input type="number" min="0" step="0.01" value={form.delivery_fee}
+                onChange={(e) => set('delivery_fee', e.target.value)} placeholder="₱0.00" className="w-28 !text-right" />
+            </div>
+            <div className="flex items-baseline gap-3 border-t border-gray-200 pt-1 mt-1">
+              <span className="text-gray-500">Grand total</span><span className="font-extrabold text-navy text-base">{peso(grandTotal)}</span>
+            </div>
           </div>
         </div>
 
