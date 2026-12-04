@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { useAuth } from '../auth';
-import { SIZES, INVENTORY_CATEGORIES, fmtDate, peso } from '../constants';
+import { SIZES, INVENTORY_CATEGORIES, INVENTORY_GROUPS, fmtDate, peso } from '../constants';
 import { parseCsv, downloadText } from '../csv';
 import { Card, Spinner, Button, Modal, Field, Input, Select, ConfirmDialog } from '../components';
 import LowStockCard from '../LowStock';
@@ -9,11 +9,11 @@ import LowStockCard from '../LowStock';
 const canManageRoles = ['admin', 'purchasing'];
 
 // ---- Add / edit item modal -------------------------------------------------
-function ItemModal({ item, onClose, onSaved }) {
+function ItemModal({ item, defaultCategory, onClose, onSaved }) {
   const editing = Boolean(item);
   const [form, setForm] = useState(() => ({
     name: item?.name || '',
-    category: item?.category || INVENTORY_CATEGORIES[0],
+    category: item?.category || defaultCategory || INVENTORY_CATEGORIES[0],
     tracks_size: item ? !!item.tracks_size : false,
     unit: item?.unit || 'pcs',
     low_stock_threshold: item?.low_stock_threshold ?? 10,
@@ -202,7 +202,8 @@ export default function Inventory() {
   const [txns, setTxns] = useState([]);
   const [projects, setProjects] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [cat, setCat] = useState('');             // summary category filter
+  const [group, setGroup] = useState(INVENTORY_GROUPS[0].key); // top-level tab
+  const [cat, setCat] = useState('');             // category sub-filter within the tab
   const [modal, setModal] = useState(null);        // 'in' | 'out' | 'item'
   const [editItem, setEditItem] = useState(null);
   const [delItem, setDelItem] = useState(null);
@@ -278,7 +279,10 @@ export default function Inventory() {
 
   if (loading) return <Spinner />;
 
-  const shown = cat ? items.filter((i) => i.category === cat) : items;
+  const activeGroup = INVENTORY_GROUPS.find((g) => g.key === group) || INVENTORY_GROUPS[0];
+  const groupCount = (g) => items.filter((i) => g.categories.includes(i.category)).length;
+  const inGroup = items.filter((i) => activeGroup.categories.includes(i.category));
+  const shown = cat ? inGroup.filter((i) => i.category === cat) : inGroup;
   const cellCls = (stock, threshold) => (stock <= threshold ? 'text-red-600 font-bold' : 'text-gray-800');
 
   return (
@@ -322,12 +326,22 @@ export default function Inventory() {
         <LowStockCard items={items} showLink={false} limit={8} />
       </div>
 
-      {/* Category filter */}
+      {/* Top-level group tabs */}
+      <div className="flex gap-2 mb-3 border-b border-gray-200">
+        {INVENTORY_GROUPS.map((g) => (
+          <button key={g.key} onClick={() => { setGroup(g.key); setCat(''); }}
+            className={`px-4 py-2 text-sm font-bold border-b-2 -mb-px transition ${group === g.key ? 'border-gold text-navy' : 'border-transparent text-gray-400 hover:text-navy'}`}>
+            {g.icon} {g.label} <span className="text-xs font-normal text-gray-400">({groupCount(g)})</span>
+          </button>
+        ))}
+      </div>
+
+      {/* Category filter (within the active group) */}
       <div className="flex flex-wrap gap-2 mb-4 print:hidden">
-        {['', ...INVENTORY_CATEGORIES].map((c) => (
+        {['', ...activeGroup.categories].map((c) => (
           <button key={c || 'all'} onClick={() => setCat(c)}
             className={`text-xs font-semibold px-3 py-1.5 rounded-full border transition ${cat === c ? 'bg-navy text-white border-navy' : 'bg-white text-gray-600 border-gray-300 hover:border-navy'}`}>
-            {c || 'All'}
+            {c || `All ${activeGroup.label}`}
           </button>
         ))}
       </div>
@@ -423,7 +437,7 @@ export default function Inventory() {
 
       {modal === 'in' && <TxnModal type="in" items={items} projects={projects} onClose={() => setModal(null)} onSaved={refresh} />}
       {modal === 'out' && <TxnModal type="out" items={items} projects={projects} onClose={() => setModal(null)} onSaved={refresh} />}
-      {modal === 'item' && <ItemModal onClose={() => setModal(null)} onSaved={refresh} />}
+      {modal === 'item' && <ItemModal defaultCategory={activeGroup.categories[0]} onClose={() => setModal(null)} onSaved={refresh} />}
       {editItem && <ItemModal item={editItem} onClose={() => setEditItem(null)} onSaved={refresh} />}
       {delItem && (
         <ConfirmDialog title={`Delete ${delItem.name}?`} message="This removes the item and all its stock transactions. This cannot be undone."

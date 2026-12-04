@@ -44,7 +44,14 @@ export const TABS = [
 
 // Inventory.
 export const SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL', '5XL'];
-export const INVENTORY_CATEGORIES = ['Raw Materials', 'Supplies', 'Blank Garments', 'Accessories', 'Packaging', 'Uniforms'];
+export const INVENTORY_CATEGORIES = ['Raw Materials', 'Accessories', 'Packaging', 'Office Supplies', 'Uniforms', 'Plain Uniforms'];
+
+// Inventory is organised into two top-level groups (tabs). Each groups several
+// categories; the item list + category chips are scoped to the active group.
+export const INVENTORY_GROUPS = [
+  { key: 'raw', label: 'Raw Materials', icon: '🧵', categories: ['Raw Materials', 'Accessories', 'Packaging', 'Office Supplies'] },
+  { key: 'uniforms', label: 'Uniforms', icon: '👕', categories: ['Uniforms', 'Plain Uniforms'] },
+];
 
 // Expense categories (garments manufacturing) + a color per category for charts.
 export const EXPENSE_CATEGORIES = [
