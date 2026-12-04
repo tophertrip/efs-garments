@@ -766,6 +766,8 @@ function OrdersTab({ orders, resellers, ordReseller, setOrdReseller, ordStatus, 
 
 // --- Tab 3: Directory ------------------------------------------------------
 function DirectoryTab({ resellers, isAdmin, search, setSearch, statusFilter, setStatusFilter, regionFilter, setRegionFilter, regionOptions, onEdit, onDelete, onViewOrders }) {
+  const [view, setView] = useState(() => localStorage.getItem('efs_resellers_view') || 'cards');
+  const setViewPersist = (v) => { setView(v); localStorage.setItem('efs_resellers_view', v); };
   return (
     <div>
       <Card className="p-4 mb-4">
@@ -783,7 +785,58 @@ function DirectoryTab({ resellers, isAdmin, search, setSearch, statusFilter, set
         </div>
       </Card>
 
-      {resellers.length === 0 ? <Empty>No resellers yet. Add one with “+ New Reseller”.</Empty> : (
+      {/* View toggle: cards ⇆ rows/table */}
+      <div className="flex items-center justify-between mb-3 gap-2 flex-wrap">
+        <span className="text-xs text-gray-400">{resellers.length} reseller{resellers.length !== 1 ? 's' : ''}</span>
+        <div className="inline-flex rounded-lg border border-gray-200 overflow-hidden text-sm">
+          <button onClick={() => setViewPersist('cards')}
+            className={`px-3 py-1.5 font-medium ${view === 'cards' ? 'bg-navy text-white' : 'bg-white text-gray-500 hover:bg-cloud'}`}>▦ Cards</button>
+          <button onClick={() => setViewPersist('table')}
+            className={`px-3 py-1.5 font-medium border-l border-gray-200 ${view === 'table' ? 'bg-navy text-white' : 'bg-white text-gray-500 hover:bg-cloud'}`}>☰ Rows</button>
+        </div>
+      </div>
+
+      {resellers.length === 0 ? <Empty>No resellers yet. Add one with “+ New Reseller”.</Empty> : view === 'table' ? (
+        <Card className="overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-navy text-white text-left">
+                <tr>
+                  {['Reseller', 'Contact', 'Location', 'Status', 'Orders', 'Sales', 'Balance', ''].map((h) => (
+                    <th key={h} className="px-4 py-3 font-semibold whitespace-nowrap">{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {resellers.map((r) => (
+                  <tr key={r.id} className="hover:bg-cloud">
+                    <td className="px-4 py-3">
+                      <button onClick={() => onViewOrders(r)} className="font-semibold text-navy hover:underline text-left" title="View orders">{r.company || r.name}</button>
+                      {r.company && <div className="text-xs text-gray-500">{r.name}</div>}
+                    </td>
+                    <td className="px-4 py-3 text-gray-600 whitespace-nowrap">
+                      {r.contact || <span className="text-gray-300">—</span>}
+                      {r.messenger_name && <div className="text-xs text-gray-400">💬 {r.messenger_name}</div>}
+                    </td>
+                    <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{[r.province, r.region].filter(Boolean).join(', ') || <span className="text-gray-300">—</span>}</td>
+                    <td className="px-4 py-3">
+                      <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${r.status === 'active' ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-100 text-gray-500'}`}>{r.status === 'active' ? 'Active' : 'Inactive'}</span>
+                    </td>
+                    <td className="px-4 py-3 text-center font-bold text-navy">{r.order_count}</td>
+                    <td className="px-4 py-3 whitespace-nowrap font-medium text-navy">{peso(r.total_sales)}</td>
+                    <td className={`px-4 py-3 whitespace-nowrap font-medium ${r.balance > 0 ? 'text-red-600' : 'text-gray-400'}`}>{peso(r.balance > 0 ? r.balance : 0)}</td>
+                    <td className="px-4 py-3 whitespace-nowrap text-right">
+                      <button onClick={() => onViewOrders(r)} className="text-xs font-medium text-navy hover:underline">🧾</button>
+                      <button onClick={() => onEdit(r)} className="text-xs font-medium text-navy hover:underline ml-2">✏️</button>
+                      {isAdmin && <button onClick={() => onDelete(r)} className="text-xs font-medium text-red-600 hover:text-red-700 ml-2">🗑</button>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {resellers.map((r) => (
             <Card key={r.id} className="p-5">
