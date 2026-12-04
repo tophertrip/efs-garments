@@ -16,7 +16,7 @@ function buildNav(role, isAdmin, allowed) {
       nav.push({ to: t.to, label, icon: t.icon });
     }
   });
-  if (isAdmin) nav.push({ to: '/online-orders', label: 'Online Orders', icon: '🌐' });
+  if (isAdmin) nav.push({ to: '/online-orders', label: 'Ordering Form', icon: '🌐' });
   if (isAdmin) nav.push({ to: '/users', label: 'User Management', icon: '🔐' });
   return nav;
 }

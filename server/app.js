@@ -3045,9 +3045,8 @@ app.post('/api/public-orders/:id/confirm', auth, admin, wrap(async (req, res) =>
     const ord = (await client.query("SELECT * FROM public_orders WHERE id = $1 FOR UPDATE", [req.params.id])).rows[0];
     if (!ord) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Order not found' }); }
     if (ord.status !== 'pending') { await client.query('ROLLBACK'); return res.status(400).json({ error: `Order is already ${ord.status}.` }); }
-    const items = (await client.query('SELECT * FROM public_order_items WHERE order_id = $1', [req.params.id])).rows;
-    await writeStockTxns(client, items.map((it) => ({ inventory_item_id: it.inventory_item_id, size: it.size, qty: it.quantity })),
-      'out', `Online order #${ord.id} — ${ord.customer_name}`, req.user.id);
+    // Confirm only — marks the order confirmed. Stock is NOT deducted here;
+    // inventory is managed separately.
     await client.query("UPDATE public_orders SET status = 'confirmed', confirmed_by = $1, confirmed_at = now() WHERE id = $2", [req.user.id || null, req.params.id]);
     await client.query('COMMIT');
     res.json({ ok: true });

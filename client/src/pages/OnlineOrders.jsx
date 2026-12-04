@@ -33,8 +33,8 @@ export default function OnlineOrders() {
     <div>
       <div className="flex items-center justify-between flex-wrap gap-2 mb-4">
         <div>
-          <h1 className="text-2xl font-extrabold text-navy">Online Orders</h1>
-          <p className="text-sm text-gray-500">Orders submitted through your public order form. Confirm to deduct stock from inventory.</p>
+          <h1 className="text-2xl font-extrabold text-navy">Ordering Form</h1>
+          <p className="text-sm text-gray-500">Orders submitted through your public order form. Confirming marks the order as confirmed (stock is not changed).</p>
         </div>
         <a href="/order" target="_blank" rel="noreferrer" className="text-sm font-semibold text-navy border border-gray-200 rounded-lg px-3 py-2 hover:bg-cloud">🌐 View public form ↗</a>
       </div>
@@ -147,7 +147,7 @@ function OrderDetail({ id, onClose, onChanged }) {
             <div className="flex flex-wrap gap-2 justify-end border-t border-gray-100 pt-3">
               <Button variant="ghost" onClick={() => setDeleting(true)}>Delete</Button>
               <Button variant="outline" onClick={() => setCancelling(true)}>Cancel order</Button>
-              <Button variant="gold" onClick={() => setConfirming(true)}>✅ Confirm &amp; deduct stock</Button>
+              <Button variant="gold" onClick={() => setConfirming(true)}>✅ Confirm only</Button>
             </div>
           )}
           {order.status !== 'pending' && (
@@ -159,8 +159,8 @@ function OrderDetail({ id, onClose, onChanged }) {
       )}
 
       {confirming && (
-        <ConfirmDialog title="Confirm this order?" confirmLabel="Confirm & deduct stock" busy={busy} error={error}
-          message="This marks the order confirmed and writes an inventory OUT transaction for each item, reducing your stock on hand."
+        <ConfirmDialog title="Confirm this order?" confirmLabel="Confirm only" busy={busy} error={error}
+          message="This marks the order as confirmed. Stock on hand is not changed."
           onConfirm={doConfirm} onClose={() => setConfirming(false)} />
       )}
       {cancelling && (
