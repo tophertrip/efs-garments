@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
-import { peso, fmtDate, fmtDateTime, PAYMENT_METHODS, PAYMENT_METHOD_LABEL } from '../constants';
+import { peso, fmtDate, fmtDateTime, PAYMENT_METHODS, PAYMENT_METHOD_LABEL, SIZED_CATEGORIES } from '../constants';
 import { useAuth } from '../auth';
 import { Card, Spinner, Button, Modal, Field, Input, Textarea, Select, ConfirmDialog } from '../components';
 import CategoryManager from '../CategoryManager';
@@ -600,10 +600,15 @@ function StoresModal({ stores, onChanged, onClose }) {
 
 function ProductModal({ product, stores, onClose, onSaved }) {
   const editing = Boolean(product);
+  // Single price shared across all stores. Seed from any existing per-store price.
+  const initialPrice = (() => {
+    const vals = Object.values(product?.prices || {}).filter((v) => v != null && v !== '');
+    return vals.length ? vals[0] : '';
+  })();
   const [form, setForm] = useState(() => ({
     sku: product?.sku || '', name: product?.name || '', category: product?.category || '',
     description: product?.description || '', uom: product?.uom || 'pcs', status: product?.status || 'active',
-    prices: { ...(product?.prices || {}) },
+    price: initialPrice,
     inventory_item_id: product?.inventory_item_id || '',
     public_orderable: !!product?.public_orderable,
   }));
@@ -614,7 +619,6 @@ function ProductModal({ product, stores, onClose, onSaved }) {
 
   useEffect(() => { api.get('/inventory/items').then(setInvItems).catch(() => {}); }, []);
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
-  const setPrice = (sid, v) => setForm((f) => ({ ...f, prices: { ...f.prices, [sid]: v } }));
   const setVariant = (i, k, v) => setVariants((vs) => vs.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
   const addVariant = () => setVariants((vs) => [...vs, { name: '', sku: '', price: '' }]);
   const removeVariant = (i) => setVariants((vs) => vs.filter((_, j) => j !== i));
@@ -626,7 +630,12 @@ function ProductModal({ product, stores, onClose, onSaved }) {
     if (form.public_orderable && !form.inventory_item_id) { setError('Pick an inventory item to track stock before showing this on the public order form.'); return; }
     setBusy(true);
     try {
-      const body = { ...form, inventory_item_id: form.inventory_item_id || null, variants };
+      // One price for every store.
+      const priceVal = form.price === '' || form.price == null ? null : form.price;
+      const prices = {};
+      stores.forEach((s) => { prices[s.id] = priceVal; });
+      const { price, ...rest } = form;
+      const body = { ...rest, prices, inventory_item_id: form.inventory_item_id || null, variants };
       if (editing) await api.put(`/store/products/${product.id}`, body);
       else await api.post('/store/products', body);
       onSaved(); onClose();
@@ -648,19 +657,11 @@ function ProductModal({ product, stores, onClose, onSaved }) {
         </div>
         <Field label="Description"><Textarea rows={2} value={form.description} onChange={(e) => set('description', e.target.value)} placeholder="Optional notes about the item" /></Field>
         <div>
-          <div className="text-xs font-semibold text-gray-500 mb-1">Price per store</div>
-          {stores.length === 0 ? (
-            <p className="text-sm text-gray-400">No stores yet — add a store to set prices.</p>
-          ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              {stores.map((s) => (
-                <label key={s.id} className="block">
-                  <span className="block text-xs text-gray-600 mb-0.5">{s.name}{!s.is_active && <span className="text-gray-400"> (inactive)</span>}</span>
-                  <Input type="number" min="0" step="0.01" value={form.prices[s.id] ?? ''} onChange={(e) => setPrice(s.id, e.target.value)} placeholder="₱0.00" />
-                </label>
-              ))}
-            </div>
-          )}
+          <div className="text-xs font-semibold text-gray-500 mb-1">Price <span className="font-normal text-gray-400">(same on all stores)</span></div>
+          <div className="max-w-[200px]">
+            <Input type="number" min="0" step="0.01" value={form.price ?? ''} onChange={(e) => set('price', e.target.value)} placeholder="₱0.00" />
+          </div>
+          <p className="text-[11px] text-gray-400 mt-1">This price applies to every store{stores.length > 1 ? ` (${stores.length} stores)` : ''}.</p>
         </div>
         <div>
           <div className="flex items-center justify-between mb-1">
@@ -692,7 +693,9 @@ function ProductModal({ product, stores, onClose, onSaved }) {
           <Field label="Inventory item (stock source)">
             <Select value={form.inventory_item_id} onChange={(e) => set('inventory_item_id', e.target.value)}>
               <option value="">— Not tracked —</option>
-              {invItems.map((it) => <option key={it.id} value={it.id}>{it.name}{it.category ? ` · ${it.category}` : ''}</option>)}
+              {invItems
+                .filter((it) => it.sellable || SIZED_CATEGORIES.includes(it.category))
+                .map((it) => <option key={it.id} value={it.id}>{it.name}{it.category ? ` · ${it.category}` : ''}</option>)}
             </Select>
           </Field>
           <label className="flex items-center gap-2 mt-2 text-sm text-navy">
