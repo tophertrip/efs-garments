@@ -187,7 +187,7 @@ export default function ProjectDetail() {
         </div>
         <div className="flex items-center gap-2 flex-wrap print:hidden">
           <Button variant="outline" onClick={() => navigate(`/projects/${id}/soa`)}>🧾 SOA</Button>
-          <Button variant="outline" onClick={() => window.print()}>🖨️ Print / PDF</Button>
+          <Button variant="outline" onClick={() => navigate(`/projects/${id}/jo`)}>📋 JO Print</Button>
           {isAdmin && (
             <Button variant="outline" onClick={() => setShowEdit(true)}>✏️ Edit</Button>
           )}
