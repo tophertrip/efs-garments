@@ -24,6 +24,7 @@ function UserModal({ user, onClose, onSaved }) {
   const editing = Boolean(user);
   const [form, setForm] = useState(() => ({
     name: user?.name || '',
+    email: user?.email || '',
     role: user?.role || 'purchasing',
     pin: '', // never pre-filled — PINs are not sent to the browser
   }));
@@ -37,7 +38,7 @@ function UserModal({ user, onClose, onSaved }) {
     setBusy(true);
     try {
       // On edit, only send the PIN when the admin actually typed a new one.
-      const payload = { name: form.name, role: form.role };
+      const payload = { name: form.name, role: form.role, email: form.email.trim() };
       if (String(form.pin).trim()) payload.pin = String(form.pin).trim();
       if (editing) await api.put(`/admin/users/${user.id}`, payload);
       else await api.post('/admin/users', payload);
@@ -50,6 +51,7 @@ function UserModal({ user, onClose, onSaved }) {
       <form onSubmit={submit} className="space-y-3">
         {error && <div className="bg-red-50 text-red-700 text-sm rounded-lg px-3 py-2">{error}</div>}
         <Field label="Name" required><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
+        <Field label="Email"><Input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="name@example.com" /></Field>
         <Field label="Role" required>
           <Select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
             {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
@@ -223,7 +225,7 @@ export default function UserManagement() {
             <table className="w-full text-sm">
               <thead className="bg-navy text-white text-left">
                 <tr>
-                  {['Name', 'Role', 'PIN', ''].map((h) => (
+                  {['Name', 'Email', 'Role', 'PIN', ''].map((h) => (
                     <th key={h} className="px-4 py-3 font-semibold whitespace-nowrap">{h}</th>
                   ))}
                 </tr>
@@ -232,6 +234,7 @@ export default function UserManagement() {
                 {users.map((u) => (
                   <tr key={u.id} className="hover:bg-cloud">
                     <td className="px-4 py-3 font-semibold text-navy">{u.name}{u.id === me.id && <span className="ml-2 text-[11px] text-gray-400">(you)</span>}</td>
+                    <td className="px-4 py-3 text-gray-600">{u.email || <span className="text-gray-300">—</span>}</td>
                     <td className="px-4 py-3">{ROLE_LABELS[u.role] || u.role}</td>
                     <td className="px-4 py-3 font-mono text-gray-400">••••</td>
                     <td className="px-4 py-3 whitespace-nowrap text-right">

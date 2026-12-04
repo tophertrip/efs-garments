@@ -483,3 +483,8 @@ ALTER TABLE reseller_order_items ADD COLUMN IF NOT EXISTS inventory_item_id INTE
 -- fallback when no weighted-average cost exists from costed stock-ins.
 -- ---------------------------------------------------------------------------
 ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS cost NUMERIC(10,2);
+
+-- ---------------------------------------------------------------------------
+-- Optional email address per user (shown in User Management).
+-- ---------------------------------------------------------------------------
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT;

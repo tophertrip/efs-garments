@@ -1175,17 +1175,18 @@ app.get('/api/users', auth, wrap(async (req, res) => {
 // ---------------------------------------------------------------------------
 app.get('/api/admin/users', auth, admin, wrap(async (req, res) => {
   // PINs are never sent to the browser — only whether one is set.
-  res.json(await query('SELECT id, name, role, created_at FROM users ORDER BY id'));
+  res.json(await query('SELECT id, name, role, email, created_at FROM users ORDER BY id'));
 }));
 
 app.post('/api/admin/users', auth, admin, wrap(async (req, res) => {
   const name = (req.body.name || '').trim();
   const role = (req.body.role || '').trim();
   const pin = String(req.body.pin || '').trim();
+  const email = (req.body.email || '').trim() || null;
   if (!name || !role || !pin) return res.status(400).json({ error: 'Name, role and PIN are required' });
   const clash = await get('SELECT id FROM users WHERE pin = ?', [pin]);
   if (clash) return res.status(409).json({ error: 'That PIN is already used by another user' });
-  const r = await run('INSERT INTO users (name, role, pin) VALUES (?, ?, ?) RETURNING id, name, role', [name, role, pin]);
+  const r = await run('INSERT INTO users (name, role, pin, email) VALUES (?, ?, ?, ?) RETURNING id, name, role, email', [name, role, pin, email]);
   res.status(201).json(r.rows[0]);
 }));
 
@@ -1195,6 +1196,7 @@ app.put('/api/admin/users/:id', auth, admin, wrap(async (req, res) => {
 
   const merged = { ...existing };
   for (const f of ['name', 'role']) if (f in req.body) merged[f] = String(req.body[f]).trim();
+  if ('email' in req.body) merged.email = String(req.body.email || '').trim() || null;
   // PIN is optional on edit: a blank/absent PIN keeps the current one.
   const newPin = req.body.pin == null ? '' : String(req.body.pin).trim();
   if (newPin) merged.pin = newPin;
@@ -1212,8 +1214,8 @@ app.put('/api/admin/users/:id', auth, admin, wrap(async (req, res) => {
     if (n <= 1) return res.status(400).json({ error: 'Cannot change the role of the only admin' });
   }
 
-  await run('UPDATE users SET name = ?, role = ?, pin = ? WHERE id = ?', [merged.name, merged.role, merged.pin, req.params.id]);
-  res.json(await get('SELECT id, name, role FROM users WHERE id = ?', [req.params.id]));
+  await run('UPDATE users SET name = ?, role = ?, pin = ?, email = ? WHERE id = ?', [merged.name, merged.role, merged.pin, merged.email ?? null, req.params.id]);
+  res.json(await get('SELECT id, name, role, email FROM users WHERE id = ?', [req.params.id]));
 }));
 
 app.delete('/api/admin/users/:id', auth, admin, wrap(async (req, res) => {
