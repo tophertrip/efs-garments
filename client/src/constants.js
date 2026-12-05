@@ -91,6 +91,7 @@ export const CATEGORIES = [
 export const CATEGORY_MAP = Object.fromEntries(CATEGORIES.map((c) => [c.key, c.label]));
 
 export const ROLE_LABELS = {
+  superadmin: 'Superadmin',
   admin: 'Admin',
   purchasing: 'Purchasing',
   printing: 'Printing',

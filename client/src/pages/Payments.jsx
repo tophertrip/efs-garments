@@ -98,7 +98,7 @@ function Stat({ label, value, tone = 'light' }) {
 
 export default function Payments() {
   const { user } = useAuth();
-  const canManage = ['admin', 'finance'].includes(user.role);
+  const canManage = ['admin', 'superadmin', 'finance'].includes(user.role);
   const [summary, setSummary] = useState(null);
   const [projects, setProjects] = useState([]);
   const [txns, setTxns] = useState([]);

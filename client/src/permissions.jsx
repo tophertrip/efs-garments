@@ -1,8 +1,13 @@
 import { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { api } from './api';
 
+// Roles with full owner-level access (treated like admin everywhere).
+const ADMIN_ROLES = ['admin', 'superadmin'];
+const isAdminRole = (role) => ADMIN_ROLES.includes(role);
+
 // Fallback per-role tab visibility (mirrors the backend defaults).
 const DEFAULTS = {
+  superadmin: ['dashboard', 'projects', 'calendar', 'customers', 'reports', 'payments', 'finance', 'inventory', 'store', 'tasks'],
   admin: ['dashboard', 'projects', 'calendar', 'customers', 'reports', 'payments', 'finance', 'inventory', 'store', 'tasks'],
   marketing: ['dashboard', 'projects', 'calendar', 'customers', 'tasks'],
   finance: ['projects', 'calendar', 'customers', 'reports', 'payments', 'finance', 'tasks'],
@@ -14,7 +19,7 @@ const DEFAULTS = {
 };
 
 // Fallback roles allowed to see money amounts (mirrors backend DEFAULT_PRICE_ROLES).
-const DEFAULT_PRICE_ROLES = ['admin', 'finance'];
+const DEFAULT_PRICE_ROLES = ['admin', 'superadmin', 'finance'];
 
 const PermissionsContext = createContext(null);
 
@@ -36,12 +41,12 @@ export function PermissionsProvider({ children }) {
   useEffect(() => { reload(); }, [reload]);
 
   const can = useCallback(
-    (role, tab) => role === 'admin' || (perms[role] || []).includes(tab),
+    (role, tab) => isAdminRole(role) || (perms[role] || []).includes(tab),
     [perms]
   );
   const tabsFor = useCallback((role) => perms[role] || [], [perms]);
   const canSeePrice = useCallback(
-    (role) => role === 'admin' || priceRoles.includes(role),
+    (role) => isAdminRole(role) || priceRoles.includes(role),
     [priceRoles]
   );
 
@@ -55,10 +60,10 @@ export function PermissionsProvider({ children }) {
 export function usePermissions() {
   return useContext(PermissionsContext) || {
     perms: DEFAULTS,
-    can: (role, tab) => role === 'admin' || (DEFAULTS[role] || []).includes(tab),
+    can: (role, tab) => isAdminRole(role) || (DEFAULTS[role] || []).includes(tab),
     tabsFor: (role) => DEFAULTS[role] || [],
     priceRoles: DEFAULT_PRICE_ROLES,
-    canSeePrice: (role) => role === 'admin' || DEFAULT_PRICE_ROLES.includes(role),
+    canSeePrice: (role) => isAdminRole(role) || DEFAULT_PRICE_ROLES.includes(role),
     reload: async () => {},
   };
 }

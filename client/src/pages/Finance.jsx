@@ -5,7 +5,7 @@ import { EXPENSE_CATEGORIES, expenseColor, PAYMENT_METHODS, PAYMENT_METHOD_LABEL
 import { Card, Spinner, Button, Modal, Field, Input, Textarea, Select, ConfirmDialog } from '../components';
 import CategoryManager from '../CategoryManager';
 
-const manageRoles = ['admin', 'finance'];
+const manageRoles = ['admin', 'superadmin', 'finance'];
 
 // ---- KPI card --------------------------------------------------------------
 const TONES = {
@@ -196,7 +196,7 @@ export default function Finance() {
   const [delExp, setDelExp] = useState(null);
   const [delBusy, setDelBusy] = useState(false);
   const [showCats, setShowCats] = useState(false);
-  const isAdmin = user.role === 'admin';
+  const isAdmin = user.role === 'admin' || user.role === 'superadmin';
 
   async function loadCore() {
     const [s, pr, cats, names] = await Promise.all([

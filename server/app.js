@@ -33,6 +33,11 @@ function makeToken(user) {
   return `${p}.${signPayload(p)}`;
 }
 
+// Roles with full owner-level access. Superadmin ranks alongside admin and is
+// treated as admin everywhere access is gated.
+const ADMIN_ROLES = ['admin', 'superadmin'];
+const isAdminRole = (r) => ADMIN_ROLES.includes(r);
+
 // Password hashing with Node's built-in scrypt (no external dependency).
 // Stored form: "scrypt$<salt-hex>$<hash-hex>".
 const DEFAULT_PASSWORD = 'staff1234';
@@ -124,7 +129,7 @@ const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).cat
 
 // Admin-only guard.
 function admin(req, res, next) {
-  if (req.user?.role !== 'admin') return res.status(403).json({ error: 'Admin only' });
+  if (!isAdminRole(req.user?.role)) return res.status(403).json({ error: 'Admin only' });
   next();
 }
 
@@ -236,14 +241,14 @@ async function getPermissions() {
 }
 
 // Roles allowed to see money amounts (₱ prices). Admin always can.
-const DEFAULT_PRICE_ROLES = ['admin', 'finance'];
+const DEFAULT_PRICE_ROLES = ['admin', 'superadmin', 'finance'];
 
 async function getPriceRoles() {
   try {
     const row = await get("SELECT value FROM app_settings WHERE key = 'price_roles'");
     if (row) {
       const arr = JSON.parse(row.value);
-      if (Array.isArray(arr)) return Array.from(new Set(['admin', ...arr.filter((r) => typeof r === 'string')]));
+      if (Array.isArray(arr)) return Array.from(new Set([...ADMIN_ROLES, ...arr.filter((r) => typeof r === 'string')]));
     }
   } catch { /* fall back to defaults */ }
   return DEFAULT_PRICE_ROLES;
@@ -1254,9 +1259,9 @@ app.put('/api/admin/users/:id', auth, admin, wrap(async (req, res) => {
   const newPassword = String(req.body.password || '').trim();
   const passwordHash = newPassword ? hashPassword(newPassword) : existing.password_hash;
 
-  // Don't allow demoting the last remaining admin.
-  if (existing.role === 'admin' && merged.role !== 'admin') {
-    const { n } = await get("SELECT COUNT(*)::int AS n FROM users WHERE role = 'admin'");
+  // Don't allow demoting the last remaining owner-level account (admin/superadmin).
+  if (isAdminRole(existing.role) && !isAdminRole(merged.role)) {
+    const { n } = await get("SELECT COUNT(*)::int AS n FROM users WHERE role IN ('admin','superadmin')");
     if (n <= 1) return res.status(400).json({ error: 'Cannot change the role of the only admin' });
   }
 
@@ -1269,8 +1274,8 @@ app.delete('/api/admin/users/:id', auth, admin, wrap(async (req, res) => {
   const existing = await get('SELECT * FROM users WHERE id = ?', [req.params.id]);
   if (!existing) return res.status(404).json({ error: 'User not found' });
   if (Number(req.params.id) === req.user.id) return res.status(400).json({ error: 'You cannot delete your own account' });
-  if (existing.role === 'admin') {
-    const { n } = await get("SELECT COUNT(*)::int AS n FROM users WHERE role = 'admin'");
+  if (isAdminRole(existing.role)) {
+    const { n } = await get("SELECT COUNT(*)::int AS n FROM users WHERE role IN ('admin','superadmin')");
     if (n <= 1) return res.status(400).json({ error: 'Cannot delete the only admin' });
   }
   // Keep referential history intact: detach this user from every record that
@@ -1323,7 +1328,7 @@ app.get('/api/price-visibility', wrap(async (req, res) => {
 
 app.put('/api/price-visibility', auth, admin, wrap(async (req, res) => {
   const raw = Array.isArray(req.body) ? req.body : (Array.isArray(req.body?.roles) ? req.body.roles : []);
-  const clean = Array.from(new Set(['admin', ...raw.filter((r) => typeof r === 'string')]));
+  const clean = Array.from(new Set([...ADMIN_ROLES, ...raw.filter((r) => typeof r === 'string')]));
   await writeSetting('price_roles', JSON.stringify(clean));
   res.json(await getPriceRoles());
 }));
@@ -1377,7 +1382,7 @@ app.post('/api/projects/:id/comments', auth, wrap(async (req, res) => {
 app.delete('/api/comments/:id', auth, wrap(async (req, res) => {
   const c = await get('SELECT user_id FROM project_comments WHERE id = ?', [req.params.id]);
   if (!c) return res.status(404).json({ error: 'Comment not found' });
-  if (c.user_id !== req.user.id && req.user.role !== 'admin') {
+  if (c.user_id !== req.user.id && !isAdminRole(req.user.role)) {
     return res.status(403).json({ error: 'Only the author or an admin can delete a comment' });
   }
   await run('DELETE FROM project_comments WHERE id = ?', [req.params.id]);
@@ -1801,7 +1806,7 @@ app.post('/api/payments', auth, wrap(async (req, res) => {
 // Delete a payment (admin/finance — correction).
 // Edit a payment (admin/finance) — amount, method, reference, file link, date.
 app.put('/api/payments/:id', auth, wrap(async (req, res) => {
-  if (!['admin', 'finance'].includes(req.user.role)) return res.status(403).json({ error: 'Only admin or finance can edit payments' });
+  if (!(isAdminRole(req.user.role) || req.user.role === 'finance')) return res.status(403).json({ error: 'Only admin or finance can edit payments' });
   const existing = await get('SELECT * FROM payments WHERE id = ?', [req.params.id]);
   if (!existing) return res.status(404).json({ error: 'Payment not found' });
   const { amount, method, reference, file_url, paid_on } = req.body;
@@ -1820,7 +1825,7 @@ app.put('/api/payments/:id', auth, wrap(async (req, res) => {
 }));
 
 app.delete('/api/payments/:id', auth, wrap(async (req, res) => {
-  if (!['admin', 'finance'].includes(req.user.role)) return res.status(403).json({ error: 'Only admin or finance can delete payments' });
+  if (!(isAdminRole(req.user.role) || req.user.role === 'finance')) return res.status(403).json({ error: 'Only admin or finance can delete payments' });
   await run('DELETE FROM payments WHERE id = ?', [req.params.id]);
   res.json({ ok: true });
 }));
@@ -1830,7 +1835,7 @@ app.delete('/api/payments/:id', auth, wrap(async (req, res) => {
 // ---------------------------------------------------------------------------
 // Only admin/finance may add, edit or delete expenses.
 function finGuard(req, res, next) {
-  if (!['admin', 'finance'].includes(req.user?.role)) return res.status(403).json({ error: 'Only admin or finance can manage expenses' });
+  if (!(isAdminRole(req.user?.role) || req.user?.role === 'finance')) return res.status(403).json({ error: 'Only admin or finance can manage expenses' });
   next();
 }
 
@@ -2060,7 +2065,7 @@ app.delete('/api/expenses/:id', auth, finGuard, wrap(async (req, res) => {
 // INVENTORY — items + IN/OUT stock transactions (per item, per size)
 // ---------------------------------------------------------------------------
 function invManage(req, res, next) {
-  if (!['admin', 'purchasing'].includes(req.user.role)) return res.status(403).json({ error: 'Only admin or purchasing can manage inventory' });
+  if (!(isAdminRole(req.user.role) || req.user.role === 'purchasing')) return res.status(403).json({ error: 'Only admin or purchasing can manage inventory' });
   next();
 }
 

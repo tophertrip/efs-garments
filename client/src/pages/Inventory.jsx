@@ -6,7 +6,7 @@ import { parseCsv, downloadText } from '../csv';
 import { Card, Spinner, Button, Modal, Field, Input, Select, ConfirmDialog } from '../components';
 import LowStockCard from '../LowStock';
 
-const canManageRoles = ['admin', 'purchasing'];
+const canManageRoles = ['admin', 'superadmin', 'purchasing'];
 
 // ---- Add / edit item modal -------------------------------------------------
 function ItemModal({ item, defaultCategory, onClose, onSaved }) {

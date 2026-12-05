@@ -277,7 +277,7 @@ export default function UserManagement() {
             </thead>
             <tbody className="divide-y divide-gray-100">
               {ROLES.map((role) => {
-                const isAdminRole = role === 'admin';
+                const isAdminRole = role === 'admin' || role === 'superadmin';
                 const allowed = new Set(isAdminRole ? TABS.map((t) => t.key) : (draft[role] || []));
                 return (
                   <tr key={role} className="hover:bg-cloud/50">
