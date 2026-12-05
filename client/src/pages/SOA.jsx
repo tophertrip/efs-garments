@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { api } from '../api';
-import { peso, fmtDate, PAYMENT_METHOD_LABEL, LOGO_URL } from '../constants';
+import { peso, fmtDate, PAYMENT_METHOD_LABEL } from '../constants';
 import { Spinner, Button } from '../components';
 
 // Printable Statement of Account for a single project / job order.
@@ -39,7 +39,7 @@ export default function SOA() {
         {/* Letterhead */}
         <div className="flex items-start justify-between gap-4 border-b-2 border-navy pb-5 mb-6">
           <div className="flex items-center gap-3">
-            <img src={LOGO_URL} alt="EFS Garments" className="h-14 w-14 rounded-xl object-cover" />
+            <div className="h-12 w-12 rounded-xl bg-navy text-gold font-extrabold flex items-center justify-center text-lg">EFS</div>
             <div>
               <div className="text-xl font-extrabold text-navy leading-tight">EFS Garments</div>
               <div className="text-gray-500 text-xs">Garments Manufacturing</div>

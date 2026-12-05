@@ -1,8 +1,3 @@
-// Company logo (used on login, app header, public form, and printouts).
-// Cloudinary transforms (f_auto,q_auto,w_320) serve a small, optimized copy of
-// the same asset — the original is ~1.3 MB, far too big for an ~80px logo.
-export const LOGO_URL = 'https://res.cloudinary.com/vyjimp2v/image/upload/f_auto,q_auto,w_320/v1796461880/Gemini_Generated_Image_je5ls8je5ls8je5l.jpg';
-
 // Stage + display metadata shared across the UI.
 export const STAGES = [
   { key: 'inquiry',        label: 'Inquiry',            emoji: '📋', owner: 'admin',          color: 'bg-slate-100 text-slate-700 border-slate-300' },
