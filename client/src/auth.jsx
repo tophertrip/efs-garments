@@ -24,7 +24,7 @@ export function AuthProvider({ children }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, login, logout, isAdmin: user?.role === 'admin' || user?.role === 'superadmin' }}>
+    <AuthContext.Provider value={{ user, login, logout, isAdmin: user?.role === 'admin' || user?.role === 'superadmin', isSuperadmin: user?.role === 'superadmin' }}>
       {children}
     </AuthContext.Provider>
   );

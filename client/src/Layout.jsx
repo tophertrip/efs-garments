@@ -50,10 +50,10 @@ function ChangePasswordModal({ onClose }) {
 }
 
 // Build the sidebar nav from the role's permitted tabs.
-function buildNav(role, isAdmin, allowed) {
+function buildNav(role, isAdmin, isSuperadmin, allowed) {
   const nav = [
-    // Admin (owner) lands on the Owners Dashboard; everyone else on My Work.
-    { to: '/', label: isAdmin ? 'Owners Dashboard' : 'My Work', icon: isAdmin ? '👑' : '🧰', end: true },
+    // Superadmin (owner) lands on the Owners Dashboard; everyone else on My Work.
+    { to: '/', label: isSuperadmin ? 'Owners Dashboard' : 'My Work', icon: isSuperadmin ? '👑' : '🧰', end: true },
   ];
   TABS.forEach((t) => {
     if (isAdmin || allowed.includes(t.key)) {
@@ -62,17 +62,17 @@ function buildNav(role, isAdmin, allowed) {
     }
   });
   if (isAdmin) nav.push({ to: '/online-orders', label: 'Ordering Form', icon: '🌐' });
-  if (isAdmin) nav.push({ to: '/users', label: 'User Management', icon: '🔐' });
+  if (isSuperadmin) nav.push({ to: '/users', label: 'User Management', icon: '🔐' });
   return nav;
 }
 
 export default function Layout({ children }) {
-  const { user, logout, isAdmin } = useAuth();
+  const { user, logout, isAdmin, isSuperadmin } = useAuth();
   const { tabsFor } = usePermissions();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [showPw, setShowPw] = useState(false);
-  const nav = buildNav(user?.role, isAdmin, tabsFor(user?.role));
+  const nav = buildNav(user?.role, isAdmin, isSuperadmin, tabsFor(user?.role));
 
   const initials = (user?.name || '?').split(' ').map((w) => w[0]).slice(0, 2).join('');
 

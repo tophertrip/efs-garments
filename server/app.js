@@ -133,6 +133,12 @@ function admin(req, res, next) {
   next();
 }
 
+// Superadmin-only guard (owner tier: user management + owner dashboard).
+function superadmin(req, res, next) {
+  if (req.user?.role !== 'superadmin') return res.status(403).json({ error: 'Superadmin only' });
+  next();
+}
+
 // Upsert a key/value app setting.
 async function writeSetting(key, value) {
   const row = await get('SELECT key FROM app_settings WHERE key = ?', [key]);
@@ -1222,12 +1228,12 @@ app.get('/api/users', auth, wrap(async (req, res) => {
 // ---------------------------------------------------------------------------
 // ADMIN — user management (includes PINs) + per-role tab permissions
 // ---------------------------------------------------------------------------
-app.get('/api/admin/users', auth, admin, wrap(async (req, res) => {
+app.get('/api/admin/users', auth, superadmin, wrap(async (req, res) => {
   // PINs are never sent to the browser — only whether one is set.
   res.json(await query('SELECT id, name, role, email, created_at FROM users ORDER BY id'));
 }));
 
-app.post('/api/admin/users', auth, admin, wrap(async (req, res) => {
+app.post('/api/admin/users', auth, superadmin, wrap(async (req, res) => {
   const name = (req.body.name || '').trim();
   const role = (req.body.role || '').trim();
   const email = (req.body.email || '').trim().toLowerCase();
@@ -1242,7 +1248,7 @@ app.post('/api/admin/users', auth, admin, wrap(async (req, res) => {
   res.status(201).json(r.rows[0]);
 }));
 
-app.put('/api/admin/users/:id', auth, admin, wrap(async (req, res) => {
+app.put('/api/admin/users/:id', auth, superadmin, wrap(async (req, res) => {
   const existing = await get('SELECT * FROM users WHERE id = ?', [req.params.id]);
   if (!existing) return res.status(404).json({ error: 'User not found' });
 
@@ -1270,7 +1276,7 @@ app.put('/api/admin/users/:id', auth, admin, wrap(async (req, res) => {
   res.json(await get('SELECT id, name, role, email FROM users WHERE id = ?', [req.params.id]));
 }));
 
-app.delete('/api/admin/users/:id', auth, admin, wrap(async (req, res) => {
+app.delete('/api/admin/users/:id', auth, superadmin, wrap(async (req, res) => {
   const existing = await get('SELECT * FROM users WHERE id = ?', [req.params.id]);
   if (!existing) return res.status(404).json({ error: 'User not found' });
   if (Number(req.params.id) === req.user.id) return res.status(400).json({ error: 'You cannot delete your own account' });
@@ -1309,7 +1315,7 @@ app.get('/api/permissions', wrap(async (req, res) => {
   res.json(await getPermissions());
 }));
 
-app.put('/api/permissions', auth, admin, wrap(async (req, res) => {
+app.put('/api/permissions', auth, superadmin, wrap(async (req, res) => {
   const map = req.body && typeof req.body === 'object' ? req.body : {};
   // Admin always retains every tab.
   map.admin = DEFAULT_TAB_PERMS.admin;
@@ -1326,7 +1332,7 @@ app.get('/api/price-visibility', wrap(async (req, res) => {
   res.json(await getPriceRoles());
 }));
 
-app.put('/api/price-visibility', auth, admin, wrap(async (req, res) => {
+app.put('/api/price-visibility', auth, superadmin, wrap(async (req, res) => {
   const raw = Array.isArray(req.body) ? req.body : (Array.isArray(req.body?.roles) ? req.body.roles : []);
   const clean = Array.from(new Set([...ADMIN_ROLES, ...raw.filter((r) => typeof r === 'string')]));
   await writeSetting('price_roles', JSON.stringify(clean));
@@ -1495,7 +1501,7 @@ app.get('/api/dashboard', auth, wrap(async (req, res) => {
 // ---------------------------------------------------------------------------
 // OWNER DASHBOARD — executive year/month totals + monthly series (by order date)
 // ---------------------------------------------------------------------------
-app.get('/api/owner-dashboard', auth, admin, wrap(async (req, res) => {
+app.get('/api/owner-dashboard', auth, superadmin, wrap(async (req, res) => {
   const year = new Date().getFullYear();
   const currentMonth = new Date().getMonth() + 1; // 1-12
   const yearStart = `${year}-01-01`;

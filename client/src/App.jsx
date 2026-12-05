@@ -23,20 +23,21 @@ import Resellers from './pages/Resellers';
 import PublicOrder from './pages/PublicOrder';
 import OnlineOrders from './pages/OnlineOrders';
 
-function Protected({ children, adminOnly, tab }) {
-  const { user, isAdmin } = useAuth();
+function Protected({ children, adminOnly, superadminOnly, tab }) {
+  const { user, isAdmin, isSuperadmin } = useAuth();
   const { can } = usePermissions();
   const location = useLocation();
   if (!user) return <Navigate to="/login" state={{ from: location }} replace />;
+  if (superadminOnly && !isSuperadmin) return <Navigate to="/" replace />;
   if (adminOnly && !isAdmin) return <Navigate to="/" replace />;
   if (tab && !can(user.role, tab)) return <Navigate to="/" replace />;
   return <Layout>{children}</Layout>;
 }
 
-// Home route depends on role: admin (owner) → Owners Dashboard, everyone else → TeamView.
+// Home route depends on role: superadmin (owner) → Owners Dashboard, everyone else → TeamView.
 function Home() {
-  const { isAdmin } = useAuth();
-  return isAdmin ? <OwnerDashboard /> : <TeamView />;
+  const { isSuperadmin } = useAuth();
+  return isSuperadmin ? <OwnerDashboard /> : <TeamView />;
 }
 
 export default function App() {
@@ -63,7 +64,7 @@ export default function App() {
       <Route path="/resellers" element={<Protected tab="resellers"><Resellers /></Protected>} />
       <Route path="/online-orders" element={<Protected adminOnly><OnlineOrders /></Protected>} />
       <Route path="/tasks" element={<Protected tab="tasks"><Tasks /></Protected>} />
-      <Route path="/users" element={<Protected adminOnly><UserManagement /></Protected>} />
+      <Route path="/users" element={<Protected superadminOnly><UserManagement /></Protected>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
