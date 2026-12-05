@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from './auth';
-import { ROLE_LABELS, TABS } from './constants';
+import { ROLE_LABELS, TABS, LOGO_URL } from './constants';
 import { usePermissions } from './permissions';
 
 // Build the sidebar nav from the role's permitted tabs.
@@ -38,7 +38,7 @@ export default function Layout({ children }) {
   const sidebar = (
     <div className="flex flex-col h-full">
       <div className="px-5 py-5 flex items-center gap-3 border-b border-white/10">
-        <div className="h-10 w-10 rounded-xl bg-gold text-navy font-extrabold flex items-center justify-center">EFS</div>
+        <img src={LOGO_URL} alt="EFS Garments" className="h-10 w-10 rounded-xl object-cover" />
         <div>
           <div className="text-white font-bold leading-tight">EFS Garments</div>
           <div className="text-gray-400 text-xs">Production Tracker</div>
@@ -97,7 +97,7 @@ export default function Layout({ children }) {
         {/* Mobile top bar */}
         <header className="md:hidden flex items-center justify-between bg-navy px-4 py-3">
           <button onClick={() => setOpen(true)} className="text-white text-2xl">☰</button>
-          <span className="text-white font-bold">EFS Garments</span>
+          <span className="flex items-center gap-2 text-white font-bold"><img src={LOGO_URL} alt="" className="h-7 w-7 rounded-md object-cover" />EFS Garments</span>
           <div className="h-8 w-8 rounded-full bg-gold text-navy text-xs font-bold flex items-center justify-center uppercase">
             {initials}
           </div>

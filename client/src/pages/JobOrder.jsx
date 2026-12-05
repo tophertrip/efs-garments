@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { api } from '../api';
-import { fmtDate, CATEGORY_MAP } from '../constants';
+import { fmtDate, CATEGORY_MAP, LOGO_URL } from '../constants';
 import { Spinner, Button } from '../components';
 
 // Mockup / sample photo block for the printable job order. Renders a
@@ -51,7 +51,7 @@ export default function JobOrder() {
         {/* Letterhead */}
         <div className="flex items-start justify-between gap-4 border-b-2 border-navy pb-5 mb-6">
           <div className="flex items-center gap-3">
-            <div className="h-12 w-12 rounded-xl bg-navy text-gold font-extrabold flex items-center justify-center text-lg">EFS</div>
+            <img src={LOGO_URL} alt="EFS Garments" className="h-14 w-14 rounded-xl object-cover" />
             <div>
               <div className="text-xl font-extrabold text-navy leading-tight">EFS Garments</div>
               <div className="text-gray-500 text-xs">Garments Manufacturing</div>

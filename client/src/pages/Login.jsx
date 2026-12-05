@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth';
 import { Button } from '../components';
+import { LOGO_URL } from '../constants';
 
 export default function Login() {
   const { login } = useAuth();
@@ -51,9 +52,7 @@ export default function Login() {
     <div className="min-h-screen flex items-center justify-center bg-navy p-4">
       <div className="w-full max-w-sm">
         <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center h-16 w-16 rounded-2xl bg-gold text-navy text-2xl font-extrabold mb-4">
-            EFS
-          </div>
+          <img src={LOGO_URL} alt="EFS Garments" className="h-20 w-20 rounded-2xl object-cover mx-auto mb-4 shadow-lg" />
           <h1 className="text-2xl font-extrabold text-white">EFS Garments Manufacturing</h1>
           <p className="text-gray-300 text-sm mt-1">Production Tracker — type or tap your PIN</p>
         </div>
