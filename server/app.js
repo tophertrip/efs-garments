@@ -33,6 +33,23 @@ function makeToken(user) {
   return `${p}.${signPayload(p)}`;
 }
 
+// Password hashing with Node's built-in scrypt (no external dependency).
+// Stored form: "scrypt$<salt-hex>$<hash-hex>".
+const DEFAULT_PASSWORD = 'staff1234';
+function hashPassword(pw) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(String(pw), salt, 64).toString('hex');
+  return `scrypt$${salt}$${hash}`;
+}
+function verifyPassword(pw, stored) {
+  if (!stored || typeof stored !== 'string' || !stored.startsWith('scrypt$')) return false;
+  const [, salt, hashHex] = stored.split('$');
+  if (!salt || !hashHex) return false;
+  const expected = Buffer.from(hashHex, 'hex');
+  const actual = crypto.scryptSync(String(pw), salt, expected.length);
+  return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+}
+
 function auth(req, res, next) {
   const header = req.headers.authorization || '';
   const token = header.replace(/^Bearer\s+/i, '').trim();
@@ -299,16 +316,33 @@ async function createStageTask(project, stageKey) {
 // AUTH
 // ---------------------------------------------------------------------------
 app.post('/api/auth/login', loginGuard, wrap(async (req, res) => {
-  const { pin } = req.body;
-  if (!pin) return res.status(400).json({ error: 'PIN required' });
-  const user = await get('SELECT * FROM users WHERE pin = ?', [String(pin)]);
-  if (!user) { recordLoginFail(req.ip); return res.status(401).json({ error: 'Invalid PIN' }); }
+  const email = String(req.body.email || '').trim().toLowerCase();
+  const password = String(req.body.password || '');
+  if (!email || !password) return res.status(400).json({ error: 'Email and password are required' });
+  const user = await get('SELECT * FROM users WHERE lower(email) = ? ORDER BY id LIMIT 1', [email]);
+  if (!user || !verifyPassword(password, user.password_hash)) {
+    recordLoginFail(req.ip);
+    return res.status(401).json({ error: 'Invalid email or password' });
+  }
   clearLoginFails(req.ip);
   await logActivity(user.id, 'Logged in', user.role);
   res.json({
     token: makeToken(user),
     user: { id: user.id, name: user.name, role: user.role },
   });
+}));
+
+// Self-service password change (any logged-in user).
+app.post('/api/auth/change-password', auth, wrap(async (req, res) => {
+  const current = String(req.body.current_password || '');
+  const next = String(req.body.new_password || '');
+  if (next.length < 6) return res.status(400).json({ error: 'New password must be at least 6 characters' });
+  const user = await get('SELECT * FROM users WHERE id = ?', [req.user.id]);
+  if (!user) return res.status(404).json({ error: 'User not found' });
+  if (!verifyPassword(current, user.password_hash)) return res.status(400).json({ error: 'Current password is incorrect' });
+  await run('UPDATE users SET password_hash = ? WHERE id = ?', [hashPassword(next), req.user.id]);
+  await logActivity(req.user.id, 'Changed password', req.user.role);
+  res.json({ ok: true });
 }));
 
 // ---------------------------------------------------------------------------
@@ -1191,12 +1225,15 @@ app.get('/api/admin/users', auth, admin, wrap(async (req, res) => {
 app.post('/api/admin/users', auth, admin, wrap(async (req, res) => {
   const name = (req.body.name || '').trim();
   const role = (req.body.role || '').trim();
-  const pin = String(req.body.pin || '').trim();
-  const email = (req.body.email || '').trim() || null;
-  if (!name || !role || !pin) return res.status(400).json({ error: 'Name, role and PIN are required' });
-  const clash = await get('SELECT id FROM users WHERE pin = ?', [pin]);
-  if (clash) return res.status(409).json({ error: 'That PIN is already used by another user' });
-  const r = await run('INSERT INTO users (name, role, pin, email) VALUES (?, ?, ?, ?) RETURNING id, name, role, email', [name, role, pin, email]);
+  const email = (req.body.email || '').trim().toLowerCase();
+  if (!name || !role || !email) return res.status(400).json({ error: 'Name, role and email are required' });
+  const clash = await get('SELECT id FROM users WHERE lower(email) = ?', [email]);
+  if (clash) return res.status(409).json({ error: 'That email is already used by another user' });
+  // Password optional — defaults to the shared starter password (staff1234),
+  // which the user changes after their first login.
+  const password = String(req.body.password || '').trim() || DEFAULT_PASSWORD;
+  const r = await run('INSERT INTO users (name, role, email, password_hash) VALUES (?, ?, ?, ?) RETURNING id, name, role, email',
+    [name, role, email, hashPassword(password)]);
   res.status(201).json(r.rows[0]);
 }));
 
@@ -1206,17 +1243,16 @@ app.put('/api/admin/users/:id', auth, admin, wrap(async (req, res) => {
 
   const merged = { ...existing };
   for (const f of ['name', 'role']) if (f in req.body) merged[f] = String(req.body[f]).trim();
-  if ('email' in req.body) merged.email = String(req.body.email || '').trim() || null;
-  // PIN is optional on edit: a blank/absent PIN keeps the current one.
-  const newPin = req.body.pin == null ? '' : String(req.body.pin).trim();
-  if (newPin) merged.pin = newPin;
-  if (!merged.name || !merged.role || !merged.pin) return res.status(400).json({ error: 'Name and role are required' });
+  if ('email' in req.body) merged.email = String(req.body.email || '').trim().toLowerCase() || null;
+  if (!merged.name || !merged.role || !merged.email) return res.status(400).json({ error: 'Name, role and email are required' });
 
-  // PIN must stay unique across users (only check when it actually changes).
-  if (newPin) {
-    const clash = await get('SELECT id FROM users WHERE pin = ? AND id <> ?', [merged.pin, req.params.id]);
-    if (clash) return res.status(409).json({ error: 'That PIN is already used by another user' });
-  }
+  // Email must stay unique across users.
+  const clash = await get('SELECT id FROM users WHERE lower(email) = ? AND id <> ?', [merged.email, req.params.id]);
+  if (clash) return res.status(409).json({ error: 'That email is already used by another user' });
+
+  // Password reset is optional — a blank/absent password keeps the current one.
+  const newPassword = String(req.body.password || '').trim();
+  const passwordHash = newPassword ? hashPassword(newPassword) : existing.password_hash;
 
   // Don't allow demoting the last remaining admin.
   if (existing.role === 'admin' && merged.role !== 'admin') {
@@ -1224,7 +1260,8 @@ app.put('/api/admin/users/:id', auth, admin, wrap(async (req, res) => {
     if (n <= 1) return res.status(400).json({ error: 'Cannot change the role of the only admin' });
   }
 
-  await run('UPDATE users SET name = ?, role = ?, pin = ?, email = ? WHERE id = ?', [merged.name, merged.role, merged.pin, merged.email ?? null, req.params.id]);
+  await run('UPDATE users SET name = ?, role = ?, email = ?, password_hash = ? WHERE id = ?',
+    [merged.name, merged.role, merged.email, passwordHash, req.params.id]);
   res.json(await get('SELECT id, name, role, email FROM users WHERE id = ?', [req.params.id]));
 }));
 

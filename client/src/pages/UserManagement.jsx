@@ -26,7 +26,7 @@ function UserModal({ user, onClose, onSaved }) {
     name: user?.name || '',
     email: user?.email || '',
     role: user?.role || 'purchasing',
-    pin: '', // never pre-filled — PINs are not sent to the browser
+    password: '', // never pre-filled — passwords are not sent to the browser
   }));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -34,12 +34,12 @@ function UserModal({ user, onClose, onSaved }) {
   async function submit(e) {
     e.preventDefault();
     if (!form.name.trim() || !form.role) { setError('Name and role are required'); return; }
-    if (!editing && !String(form.pin).trim()) { setError('A PIN is required for a new user'); return; }
+    if (!form.email.trim()) { setError('Email is required — it is used to log in'); return; }
     setBusy(true);
     try {
-      // On edit, only send the PIN when the admin actually typed a new one.
+      // Only send the password when the admin actually typed one.
       const payload = { name: form.name, role: form.role, email: form.email.trim() };
-      if (String(form.pin).trim()) payload.pin = String(form.pin).trim();
+      if (String(form.password).trim()) payload.password = String(form.password).trim();
       if (editing) await api.put(`/admin/users/${user.id}`, payload);
       else await api.post('/admin/users', payload);
       onSaved(); onClose();
@@ -51,17 +51,21 @@ function UserModal({ user, onClose, onSaved }) {
       <form onSubmit={submit} className="space-y-3">
         {error && <div className="bg-red-50 text-red-700 text-sm rounded-lg px-3 py-2">{error}</div>}
         <Field label="Name" required><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
-        <Field label="Email"><Input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="name@example.com" /></Field>
+        <Field label="Email (used to log in)" required><Input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="name@example.com" /></Field>
         <Field label="Role" required>
           <Select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
             {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
           </Select>
         </Field>
-        <Field label={editing ? 'New PIN' : 'PIN'} required={!editing}>
-          <Input value={form.pin} inputMode="numeric"
-            placeholder={editing ? 'Leave blank to keep current PIN' : 'e.g. 1234'}
-            onChange={(e) => setForm({ ...form, pin: e.target.value })} />
-          {editing && <p className="text-xs text-gray-400 mt-1">For security, existing PINs can't be shown — set a new one here to reset it.</p>}
+        <Field label={editing ? 'Reset password' : 'Password'}>
+          <Input type="text" value={form.password}
+            placeholder={editing ? 'Leave blank to keep current password' : 'Leave blank for default: staff1234'}
+            onChange={(e) => setForm({ ...form, password: e.target.value })} />
+          <p className="text-xs text-gray-400 mt-1">
+            {editing
+              ? 'Type a new password to reset it (min 6 characters). The user can change it themselves after logging in.'
+              : 'Leave blank to use the default password staff1234 — the user changes it after their first login.'}
+          </p>
         </Field>
         <div className="flex justify-end gap-2">
           <Button variant="ghost" type="button" onClick={onClose}>Cancel</Button>
@@ -209,23 +213,23 @@ export default function UserManagement() {
       <div className="flex items-center justify-between mb-6 flex-wrap gap-3">
         <div>
           <h1 className="text-2xl font-extrabold text-navy">User Management</h1>
-          <p className="text-gray-500 text-sm">Manage accounts, PINs, and what each role can see</p>
+          <p className="text-gray-500 text-sm">Manage accounts, passwords, and what each role can see</p>
         </div>
         <Button variant="gold" onClick={() => setShowAdd(true)}>+ New User</Button>
       </div>
 
-      {/* Users + PINs */}
+      {/* Users + passwords */}
       <Card className="overflow-hidden mb-8">
         <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100">
-          <h2 className="font-bold text-navy">Accounts & PINs</h2>
-          <span className="text-xs text-gray-400">PINs are hidden for security — edit a user to reset their PIN</span>
+          <h2 className="font-bold text-navy">Accounts & Passwords</h2>
+          <span className="text-xs text-gray-400">Passwords are hidden — edit a user to reset their password</span>
         </div>
         {loading ? <Spinner /> : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-navy text-white text-left">
                 <tr>
-                  {['Name', 'Email', 'Role', 'PIN', ''].map((h) => (
+                  {['Name', 'Email', 'Role', ''].map((h) => (
                     <th key={h} className="px-4 py-3 font-semibold whitespace-nowrap">{h}</th>
                   ))}
                 </tr>
@@ -236,7 +240,6 @@ export default function UserManagement() {
                     <td className="px-4 py-3 font-semibold text-navy">{u.name}{u.id === me.id && <span className="ml-2 text-[11px] text-gray-400">(you)</span>}</td>
                     <td className="px-4 py-3 text-gray-600">{u.email || <span className="text-gray-300">—</span>}</td>
                     <td className="px-4 py-3">{ROLE_LABELS[u.role] || u.role}</td>
-                    <td className="px-4 py-3 font-mono text-gray-400">••••</td>
                     <td className="px-4 py-3 whitespace-nowrap text-right">
                       <button onClick={() => setEditUser(u)} className="text-xs font-medium text-navy hover:underline">✏️ Edit</button>
                       <button onClick={() => { setDelErr(''); setToDelete(u); }} className="text-xs font-medium text-red-600 hover:text-red-700 ml-3">🗑 Delete</button>

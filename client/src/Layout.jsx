@@ -1,8 +1,53 @@
 import { useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from './auth';
+import { api } from './api';
 import { ROLE_LABELS, TABS } from './constants';
 import { usePermissions } from './permissions';
+import { Modal, Field, Input, Button } from './components';
+
+// Self-service password change for the logged-in user.
+function ChangePasswordModal({ onClose }) {
+  const [cur, setCur] = useState('');
+  const [next, setNext] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [done, setDone] = useState(false);
+
+  async function submit(e) {
+    e.preventDefault();
+    if (next.length < 6) { setError('New password must be at least 6 characters'); return; }
+    if (next !== confirm) { setError('New passwords do not match'); return; }
+    setBusy(true); setError('');
+    try {
+      await api.post('/auth/change-password', { current_password: cur, new_password: next });
+      setDone(true);
+    } catch (e) { setError(e.message); } finally { setBusy(false); }
+  }
+
+  return (
+    <Modal title="Change password" onClose={onClose}>
+      {done ? (
+        <div className="space-y-3">
+          <div className="bg-green-50 text-green-700 text-sm rounded-lg px-3 py-2">✅ Your password has been changed.</div>
+          <div className="flex justify-end"><Button variant="gold" onClick={onClose}>Done</Button></div>
+        </div>
+      ) : (
+        <form onSubmit={submit} className="space-y-3">
+          {error && <div className="bg-red-50 text-red-700 text-sm rounded-lg px-3 py-2">{error}</div>}
+          <Field label="Current password"><Input type="password" autoComplete="current-password" value={cur} onChange={(e) => setCur(e.target.value)} /></Field>
+          <Field label="New password"><Input type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} placeholder="At least 6 characters" /></Field>
+          <Field label="Confirm new password"><Input type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} /></Field>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
+            <Button variant="gold" disabled={busy}>{busy ? 'Saving…' : 'Change password'}</Button>
+          </div>
+        </form>
+      )}
+    </Modal>
+  );
+}
 
 // Build the sidebar nav from the role's permitted tabs.
 function buildNav(role, isAdmin, allowed) {
@@ -26,6 +71,7 @@ export default function Layout({ children }) {
   const { tabsFor } = usePermissions();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
+  const [showPw, setShowPw] = useState(false);
   const nav = buildNav(user?.role, isAdmin, tabsFor(user?.role));
 
   const initials = (user?.name || '?').split(' ').map((w) => w[0]).slice(0, 2).join('');
@@ -73,6 +119,9 @@ export default function Layout({ children }) {
             <div className="text-gray-400 text-xs">{ROLE_LABELS[user?.role] || user?.role}</div>
           </div>
         </div>
+        <button onClick={() => { setShowPw(true); setOpen(false); }} className="w-full text-left px-3 py-2 rounded-lg text-sm text-gray-300 hover:bg-white/10">
+          🔑 Change password
+        </button>
         <button onClick={doLogout} className="w-full text-left px-3 py-2 rounded-lg text-sm text-gray-300 hover:bg-white/10">
           ↩ Sign out
         </button>
@@ -105,6 +154,8 @@ export default function Layout({ children }) {
 
         <main className="flex-1 p-4 md:p-8 overflow-x-hidden">{children}</main>
       </div>
+
+      {showPw && <ChangePasswordModal onClose={() => setShowPw(false)} />}
     </div>
   );
 }

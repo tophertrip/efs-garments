@@ -506,3 +506,10 @@ ALTER TABLE projects ADD COLUMN IF NOT EXISTS mockup_url TEXT;
 -- Optional Google Drive receipt link on a reseller payment.
 -- ---------------------------------------------------------------------------
 ALTER TABLE reseller_payments ADD COLUMN IF NOT EXISTS receipt_url TEXT;
+
+-- ---------------------------------------------------------------------------
+-- Email + password login (replaces PIN login). Passwords are stored as a
+-- scrypt hash. The legacy `pin` column is kept but no longer required.
+-- ---------------------------------------------------------------------------
+ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT;
+ALTER TABLE users ALTER COLUMN pin DROP NOT NULL;

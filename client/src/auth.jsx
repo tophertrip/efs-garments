@@ -9,8 +9,8 @@ export function AuthProvider({ children }) {
     try { return JSON.parse(localStorage.getItem(USER_KEY)); } catch { return null; }
   });
 
-  async function login(pin) {
-    const data = await api.post('/auth/login', { pin });
+  async function login(email, password) {
+    const data = await api.post('/auth/login', { email, password });
     setToken(data.token);
     localStorage.setItem(USER_KEY, JSON.stringify(data.user));
     setUser(data.user);
