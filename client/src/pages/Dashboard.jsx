@@ -4,7 +4,6 @@ import { api } from '../api';
 import { STAGES, CATEGORY_MAP } from '../constants';
 import { Card, Spinner, Button, CategoryBadge, PriorityBadge, DaysLeft } from '../components';
 import ProjectForm from '../ProjectForm';
-import LowStockCard from '../LowStock';
 
 function StatCard({ label, value, tone }) {
   const tones = {
@@ -121,10 +120,6 @@ export default function Dashboard() {
             );
           })}
         </div>
-      </div>
-
-      <div className="mt-8">
-        <LowStockCard />
       </div>
 
       {showForm && (
