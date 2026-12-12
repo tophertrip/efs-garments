@@ -20,6 +20,7 @@ function ItemModal({ item, defaultCategory, onClose, onSaved }) {
     cost: item?.cost ?? '',
     sellable: item ? !!item.sellable : false,
     srp: item?.srp ?? '',
+    image_url: item?.image_url || '',
   }));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -54,6 +55,19 @@ function ItemModal({ item, defaultCategory, onClose, onSaved }) {
         <Field label="Cost of Good — COG (₱ per unit)">
           <Input type="number" min="0" step="0.01" value={form.cost} onChange={(e) => set('cost', e.target.value)} placeholder="e.g. 120.00" />
           <p className="text-[11px] text-gray-400 mt-1">Base cost per unit. Used for stock valuation when no costed stock-in exists yet; a costed Log IN will override it with the weighted average.</p>
+        </Field>
+        <Field label="Item Photo Link">
+          <Input type="url" value={form.image_url} onChange={(e) => set('image_url', e.target.value)} placeholder="https://res.cloudinary.com/…/photo.jpg" />
+          <p className="text-[11px] text-gray-400 mt-1">Paste a hosted image link only (suggest site for photo upload <a href="https://cloudinary.com/" target="_blank" rel="noopener noreferrer" className="text-navy underline">https://cloudinary.com/</a>).</p>
+          {form.image_url.trim() && (
+            <img
+              src={form.image_url.trim()}
+              alt="Item preview"
+              className="mt-2 h-28 w-28 object-cover rounded-lg border border-gray-200"
+              onError={(e) => { e.currentTarget.style.display = 'none'; }}
+              onLoad={(e) => { e.currentTarget.style.display = 'block'; }}
+            />
+          )}
         </Field>
         <div className="grid grid-cols-2 gap-3 items-end">
           <Field label="Low-stock alert ≤"><Input type="number" min="0" value={form.low_stock_threshold} onChange={(e) => set('low_stock_threshold', e.target.value)} /></Field>
@@ -468,10 +482,19 @@ export default function Inventory() {
               {shown.map((it) => (
                 <tr key={it.id} className="hover:bg-cloud">
                   <td className="px-4 py-3 font-semibold text-navy whitespace-nowrap">
-                    {canManage
-                      ? <button type="button" onClick={() => setEditItem(it)} className="text-left text-navy hover:text-gold hover:underline" title="Click to edit">{it.name}</button>
-                      : it.name}
-                    <span className="text-gray-400 font-normal text-xs"> · {it.unit}</span>
+                    <div className="flex items-center gap-2">
+                      {it.image_url ? (
+                        <img src={it.image_url} alt="" className="h-9 w-9 rounded-md object-cover border border-gray-200 flex-shrink-0 print:hidden" onError={(e) => { e.currentTarget.style.visibility = 'hidden'; }} />
+                      ) : (
+                        <span className="h-9 w-9 rounded-md bg-gray-100 text-gray-300 flex items-center justify-center text-xs flex-shrink-0 print:hidden">📦</span>
+                      )}
+                      <span>
+                        {canManage
+                          ? <button type="button" onClick={() => setEditItem(it)} className="text-left text-navy hover:text-gold hover:underline" title="Click to edit">{it.name}</button>
+                          : it.name}
+                        <span className="text-gray-400 font-normal text-xs"> · {it.unit}</span>
+                      </span>
+                    </div>
                   </td>
                   <td className="px-3 py-3 text-gray-600 whitespace-nowrap">{it.category}</td>
                   {showSizes && SIZES.map((s) => (

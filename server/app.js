@@ -2115,10 +2115,11 @@ app.post('/api/inventory/items', auth, invManage, wrap(async (req, res) => {
   if (!name || !category) return res.status(400).json({ error: 'Name and category are required' });
   const { sellable, srp } = invSrpSellable(req.body);
   const cost = invCost(req.body);
+  const image_url = (req.body.image_url || '').trim() || null;
   const r = await run(`
-    INSERT INTO inventory_items (name, category, tracks_size, unit, low_stock_threshold, srp, sellable, cost)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *
-  `, [name.trim(), category, !!tracks_size, unit || 'pcs', Number(low_stock_threshold) || 10, srp, sellable, cost]);
+    INSERT INTO inventory_items (name, category, tracks_size, unit, low_stock_threshold, srp, sellable, cost, image_url)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *
+  `, [name.trim(), category, !!tracks_size, unit || 'pcs', Number(low_stock_threshold) || 10, srp, sellable, cost, image_url]);
   res.status(201).json(r.rows[0]);
 }));
 
@@ -2129,8 +2130,9 @@ app.put('/api/inventory/items/:id', auth, invManage, wrap(async (req, res) => {
   for (const f of ['name', 'category', 'tracks_size', 'unit', 'low_stock_threshold']) if (f in req.body) m[f] = req.body[f];
   const { sellable, srp } = invSrpSellable(req.body, existing);
   const cost = invCost(req.body, existing);
-  await run('UPDATE inventory_items SET name=?, category=?, tracks_size=?, unit=?, low_stock_threshold=?, srp=?, sellable=?, cost=? WHERE id=?',
-    [m.name, m.category, !!m.tracks_size, m.unit || 'pcs', Number(m.low_stock_threshold) || 10, srp, sellable, cost, req.params.id]);
+  const image_url = 'image_url' in req.body ? ((req.body.image_url || '').trim() || null) : existing.image_url;
+  await run('UPDATE inventory_items SET name=?, category=?, tracks_size=?, unit=?, low_stock_threshold=?, srp=?, sellable=?, cost=?, image_url=? WHERE id=?',
+    [m.name, m.category, !!m.tracks_size, m.unit || 'pcs', Number(m.low_stock_threshold) || 10, srp, sellable, cost, image_url, req.params.id]);
   res.json(await get('SELECT * FROM inventory_items WHERE id = ?', [req.params.id]));
 }));
 

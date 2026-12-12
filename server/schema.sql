@@ -513,3 +513,8 @@ ALTER TABLE reseller_payments ADD COLUMN IF NOT EXISTS receipt_url TEXT;
 -- ---------------------------------------------------------------------------
 ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT;
 ALTER TABLE users ALTER COLUMN pin DROP NOT NULL;
+
+-- ---------------------------------------------------------------------------
+-- Optional item photo link (hosted image URL, e.g. Cloudinary) on inventory.
+-- ---------------------------------------------------------------------------
+ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS image_url TEXT;
