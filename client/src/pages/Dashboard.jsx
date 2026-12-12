@@ -100,10 +100,6 @@ export default function Dashboard() {
         <StatCard label="Pieces Due This Month" value={Number(stats.unitsDueThisMonth || 0).toLocaleString()} tone="indigo" />
       </div>
 
-      <div className="mb-8">
-        <LowStockCard />
-      </div>
-
       <h2 className="text-lg font-bold text-navy mb-3">Production Pipeline</h2>
       <div className="kanban-scroll overflow-x-auto pb-4">
         <div className="flex gap-4" style={{ minWidth: 'min-content' }}>
@@ -125,6 +121,10 @@ export default function Dashboard() {
             );
           })}
         </div>
+      </div>
+
+      <div className="mt-8">
+        <LowStockCard />
       </div>
 
       {showForm && (
