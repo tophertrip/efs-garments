@@ -30,4 +30,15 @@ body {
   tr, thead, tfoot { break-inside: avoid; }
   h1, h2 { break-after: avoid; }
   @page { margin: 14mm; }
+
+  /* POS receipt: when printing a receipt, show ONLY the receipt content */
+  body.printing-receipt * { visibility: hidden !important; }
+  body.printing-receipt .receipt-print,
+  body.printing-receipt .receipt-print * { visibility: visible !important; }
+  body.printing-receipt .receipt-print {
+    position: fixed; left: 0; top: 0; width: 100%;
+    max-width: 420px; margin: 0 auto; padding: 0;
+    box-shadow: none; background: #fff;
+  }
+  body.printing-receipt .no-print { display: none !important; }
 }

@@ -31,6 +31,8 @@ function POS({ stores, products, onSold }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState('');
+  const [lastSaleId, setLastSaleId] = useState(null); // for the receipt
+  const [showReceipt, setShowReceipt] = useState(false);
 
   // Changing store resets the cart (prices differ per store).
   function pickStore(v) { setStoreId(v); setCart([]); setDone(''); setOrderDiscount(''); setDiscountNote(''); }
@@ -81,6 +83,7 @@ function POS({ stores, products, onSold }) {
       });
       setCart([]); setCustomer(''); setOrderDiscount(''); setDiscountNote('');
       setDone(`Sale #${res.id} completed — ${peso(res.total)}. It's now in the sales report.`);
+      setLastSaleId(res.id);
       onSold?.();
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   }
@@ -193,7 +196,16 @@ function POS({ stores, products, onSold }) {
         <Card className="p-4 sticky top-4">
           <h2 className="font-bold text-navy mb-3">🧾 Current Sale</h2>
           {error && <div className="bg-red-50 text-red-700 text-sm rounded-lg px-3 py-2 mb-2">{error}</div>}
-          {done && <div className="bg-green-50 text-green-700 text-sm rounded-lg px-3 py-2 mb-2">{done}</div>}
+          {done && (
+            <div className="bg-green-50 text-green-700 text-sm rounded-lg px-3 py-2 mb-2">
+              <div>{done}</div>
+              {lastSaleId && (
+                <button type="button" onClick={() => setShowReceipt(true)} className="mt-1 font-semibold text-navy hover:text-gold underline">
+                  🧾 View / Print receipt
+                </button>
+              )}
+            </div>
+          )}
           {cart.length === 0 ? (
             <p className="text-gray-400 text-sm py-6 text-center">Tap products to add them here.</p>
           ) : (
@@ -245,6 +257,8 @@ function POS({ stores, products, onSold }) {
           </Button>
         </Card>
       </div>
+
+      {showReceipt && lastSaleId && <Receipt id={lastSaleId} onClose={() => setShowReceipt(false)} />}
     </div>
   );
 }
@@ -255,34 +269,78 @@ function POS({ stores, products, onSold }) {
 function Receipt({ id, onClose }) {
   const [sale, setSale] = useState(null);
   useEffect(() => { api.get(`/store/sales/${id}`).then(setSale).catch(() => {}); }, [id]);
+
+  function printReceipt() {
+    document.body.classList.add('printing-receipt');
+    const cleanup = () => {
+      document.body.classList.remove('printing-receipt');
+      window.removeEventListener('afterprint', cleanup);
+    };
+    window.addEventListener('afterprint', cleanup);
+    window.print();
+  }
+
   return (
-    <Modal title={`Sale #${id}`} onClose={onClose}>
+    <Modal title={`Receipt — Sale #${id}`} onClose={onClose}>
       {!sale ? <Spinner /> : (
-        <div className="space-y-3 text-sm">
-          <div className="flex justify-between text-gray-600">
-            <span>{sale.store_name} · {fmtDateTime(sale.sold_at)}</span>
-            <span>{PAYMENT_METHOD_LABEL[sale.payment_method] || sale.payment_method}</span>
+        <div className="space-y-4">
+          <div className="receipt-print text-sm text-gray-800">
+            {/* Header */}
+            <div className="text-center border-b border-dashed border-gray-300 pb-3 mb-3">
+              <div className="text-lg font-extrabold text-navy tracking-wide">EFS GARMENTS MANUFACTURING</div>
+              <div className="text-xs text-gray-500">{sale.store_name}</div>
+              <div className="mt-2 inline-block text-[10px] font-bold uppercase tracking-wider text-gray-500 border border-gray-300 rounded px-2 py-0.5">
+                Non-Official Receipt
+              </div>
+            </div>
+
+            {/* Meta */}
+            <div className="flex justify-between text-gray-600 text-xs mb-1">
+              <span>Receipt #{sale.id}</span>
+              <span>{fmtDateTime(sale.sold_at)}</span>
+            </div>
+            <div className="flex justify-between text-gray-600 text-xs mb-1">
+              <span>Payment: {PAYMENT_METHOD_LABEL[sale.payment_method] || sale.payment_method}</span>
+              {sale.customer_name && <span>Customer: <b>{sale.customer_name}</b></span>}
+            </div>
+
+            {/* Items */}
+            <table className="w-full mt-2">
+              <thead><tr className="text-left text-gray-400 text-xs border-b border-gray-200"><th className="py-1">Item</th><th className="text-right">Qty</th><th className="text-right">Price</th><th className="text-right">Total</th></tr></thead>
+              <tbody>
+                {sale.items.map((it) => (
+                  <tr key={it.id} className="border-b border-gray-100">
+                    <td className="py-1.5">{it.name}{it.discount > 0 && <span className="text-xs text-red-500"> (−{peso(it.discount)})</span>}</td>
+                    <td className="text-right align-top">{it.qty}</td>
+                    <td className="text-right align-top">{peso(it.unit_price)}</td>
+                    <td className="text-right font-semibold align-top">{peso(it.line_total)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+
+            {/* Totals */}
+            <div className="space-y-1 border-t border-gray-200 pt-2 mt-2">
+              <div className="flex justify-between text-gray-600"><span>Subtotal</span><span>{peso(sale.subtotal)}</span></div>
+              <div className="flex justify-between text-gray-600"><span>Discount{sale.discount_note ? ` — ${sale.discount_note}` : ''}</span><span>− {peso(sale.discount)}</span></div>
+              <div className="flex justify-between font-extrabold text-navy text-base border-t border-gray-200 pt-1"><span>TOTAL</span><span>{peso(sale.total)}</span></div>
+            </div>
+
+            <div className="text-xs text-gray-400 mt-2">Sold by {sale.sold_by_name || '—'}</div>
+
+            {/* Footer / disclaimer */}
+            <div className="text-center mt-4 pt-3 border-t border-dashed border-gray-300">
+              <div className="text-xs font-semibold text-gray-600">Thank you for your purchase!</div>
+              <div className="text-[10px] text-gray-400 mt-1">
+                This is NOT an official receipt and is not valid for tax or BIR purposes.
+              </div>
+            </div>
           </div>
-          {sale.customer_name && <div className="text-gray-600">Customer: <b>{sale.customer_name}</b></div>}
-          <table className="w-full">
-            <thead><tr className="text-left text-gray-400 text-xs border-b border-gray-100"><th className="py-1">Item</th><th className="text-right">Qty</th><th className="text-right">Price</th><th className="text-right">Total</th></tr></thead>
-            <tbody>
-              {sale.items.map((it) => (
-                <tr key={it.id} className="border-b border-gray-50">
-                  <td className="py-1.5">{it.name}{it.discount > 0 && <span className="text-xs text-red-500"> (−{peso(it.discount)})</span>}</td>
-                  <td className="text-right">{it.qty}</td>
-                  <td className="text-right">{peso(it.unit_price)}</td>
-                  <td className="text-right font-semibold">{peso(it.line_total)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <div className="space-y-1 border-t border-gray-100 pt-2">
-            <div className="flex justify-between text-gray-600"><span>Subtotal</span><span>{peso(sale.subtotal)}</span></div>
-            <div className="flex justify-between text-gray-600"><span>Discount{sale.discount_note ? ` — ${sale.discount_note}` : ''}</span><span>− {peso(sale.discount)}</span></div>
-            <div className="flex justify-between font-extrabold text-navy"><span>Total</span><span>{peso(sale.total)}</span></div>
+
+          <div className="flex justify-end gap-2 no-print">
+            <Button type="button" variant="ghost" onClick={onClose}>Close</Button>
+            <Button type="button" variant="gold" onClick={printReceipt}>🖨️ Print / Save as PDF</Button>
           </div>
-          <div className="text-xs text-gray-400">Sold by {sale.sold_by_name || '—'}</div>
         </div>
       )}
     </Modal>
