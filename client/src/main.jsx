@@ -20,3 +20,12 @@ ReactDOM.createRoot(document.getElementById('root')).render(
     </BrowserRouter>
   </React.StrictMode>
 );
+
+// Register the service worker (enables install-as-app / PWA). Only in the
+// browser and only over HTTPS or localhost, which the dev server and Render
+// both satisfy.
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  });
+}
