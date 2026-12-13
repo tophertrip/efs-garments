@@ -9,6 +9,7 @@ import ProjectsList from './pages/ProjectsList';
 import ProjectDetail from './pages/ProjectDetail';
 import SOA from './pages/SOA';
 import JobOrder from './pages/JobOrder';
+import ProjectAgreement from './pages/ProjectAgreement';
 import Customers from './pages/Customers';
 import Tasks from './pages/Tasks';
 import Reports from './pages/Reports';
@@ -53,6 +54,7 @@ export default function App() {
       <Route path="/projects/:id" element={<Protected><ProjectDetail /></Protected>} />
       <Route path="/projects/:id/soa" element={<Protected><SOA /></Protected>} />
       <Route path="/projects/:id/jo" element={<Protected><JobOrder /></Protected>} />
+      <Route path="/projects/:id/agreement" element={<Protected><ProjectAgreement /></Protected>} />
       <Route path="/calendar" element={<Protected tab="calendar"><CalendarPage /></Protected>} />
       <Route path="/customers" element={<Protected tab="customers"><Customers /></Protected>} />
       <Route path="/customers/:id" element={<Protected tab="customers"><Customers /></Protected>} />
