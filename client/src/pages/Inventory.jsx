@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { useAuth } from '../auth';
-import { SIZES, INVENTORY_CATEGORIES, INVENTORY_GROUPS, SIZED_CATEGORIES, fmtDate, peso } from '../constants';
+import { SIZES, INVENTORY_CATEGORIES, INVENTORY_GROUPS, SIZED_CATEGORIES, PRODUCT_LINES, fmtDate, peso } from '../constants';
 import { parseCsv, downloadText } from '../csv';
 import { Card, Spinner, Button, Modal, Field, Input, Select, ConfirmDialog , PageHeader } from '../components';
 import LowStockCard from '../LowStock';
@@ -21,6 +21,7 @@ function ItemModal({ item, defaultCategory, onClose, onSaved }) {
     sellable: item ? !!item.sellable : false,
     srp: item?.srp ?? '',
     image_url: item?.image_url || '',
+    product_line: item?.product_line || '',
   }));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -52,6 +53,13 @@ function ItemModal({ item, defaultCategory, onClose, onSaved }) {
           </Field>
           <Field label="Unit"><Input value={form.unit} onChange={(e) => set('unit', e.target.value)} placeholder="pcs, rolls, spools…" /></Field>
         </div>
+        <Field label="Product line">
+          <Select value={form.product_line} onChange={(e) => set('product_line', e.target.value)}>
+            <option value="">— Unassigned (shared) —</option>
+            {PRODUCT_LINES.map((l) => <option key={l} value={l}>{l}</option>)}
+          </Select>
+          <p className="text-[11px] text-gray-400 mt-1">Which business lineup this item belongs to. Leave Unassigned for shared raw materials.</p>
+        </Field>
         <Field label="Cost of Good — COG (₱ per unit)">
           <Input type="number" min="0" step="0.01" value={form.cost} onChange={(e) => set('cost', e.target.value)} placeholder="e.g. 120.00" />
           <p className="text-[11px] text-gray-400 mt-1">Base cost per unit. Used for stock valuation when no costed stock-in exists yet; a costed Log IN will override it with the weighted average.</p>
@@ -320,6 +328,7 @@ export default function Inventory() {
   const [loading, setLoading] = useState(true);
   const [group, setGroup] = useState(INVENTORY_GROUPS[0].key); // top-level tab
   const [cat, setCat] = useState('');             // category sub-filter within the tab
+  const [line, setLine] = useState('');           // product-line filter ('' = all, '__none' = unassigned)
   const [modal, setModal] = useState(null);        // 'in' | 'out' | 'item'
   const [editItem, setEditItem] = useState(null);
   const [delItem, setDelItem] = useState(null);
@@ -396,9 +405,11 @@ export default function Inventory() {
   if (loading) return <Spinner />;
 
   const activeGroup = INVENTORY_GROUPS.find((g) => g.key === group) || INVENTORY_GROUPS[0];
-  const groupCount = (g) => items.filter((i) => g.categories.includes(i.category)).length;
-  const inGroup = items.filter((i) => activeGroup.categories.includes(i.category));
+  const lineMatch = (i) => (!line ? true : line === '__none' ? !i.product_line : i.product_line === line);
+  const groupCount = (g) => items.filter((i) => g.categories.includes(i.category) && lineMatch(i)).length;
+  const inGroup = items.filter((i) => activeGroup.categories.includes(i.category) && lineMatch(i));
   const shown = cat ? inGroup.filter((i) => i.category === cat) : inGroup;
+  const lineCount = (l) => items.filter((i) => (l === '__none' ? !i.product_line : i.product_line === l)).length;
   const showSizes = !!activeGroup.sizes; // sizes only matter on the Uniforms tab
   const cellCls = (stock, threshold) => (stock <= threshold ? 'text-red-600 font-bold' : 'text-gray-800');
 
@@ -438,6 +449,17 @@ export default function Inventory() {
       {/* Low-stock summary */}
       <div className="mb-4">
         <LowStockCard items={items} showLink={false} limit={8} />
+      </div>
+
+      {/* Product-line (business lineup) filter */}
+      <div className="flex flex-wrap items-center gap-2 mb-3 print:hidden">
+        <span className="text-xs font-semibold text-gray-400 uppercase tracking-wide mr-1">Lineup</span>
+        {[{ k: '', label: 'All lines' }, ...PRODUCT_LINES.map((l) => ({ k: l, label: l })), { k: '__none', label: 'Unassigned' }].map((o) => (
+          <button key={o.k || 'all'} onClick={() => setLine(o.k)}
+            className={`text-xs font-semibold px-3 py-1.5 rounded-full border transition ${line === o.k ? 'bg-gold text-navy border-gold' : 'bg-white text-gray-600 border-gray-300 hover:border-gold'}`}>
+            {o.label}{o.k && <span className="ml-1 font-normal opacity-70">({lineCount(o.k)})</span>}
+          </button>
+        ))}
       </div>
 
       {/* Top-level group tabs */}
@@ -489,6 +511,7 @@ export default function Inventory() {
                           ? <button type="button" onClick={() => setEditItem(it)} className="text-left text-navy hover:text-gold hover:underline" title="Click to edit">{it.name}</button>
                           : it.name}
                         <span className="text-gray-400 font-normal text-xs"> · {it.unit}</span>
+                        {it.product_line && <span className="ml-2 inline-block text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-cloud text-navy border border-gray-200 align-middle whitespace-nowrap">{it.product_line}</span>}
                       </span>
                     </div>
                   </td>

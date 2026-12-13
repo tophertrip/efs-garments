@@ -2116,10 +2116,11 @@ app.post('/api/inventory/items', auth, invManage, wrap(async (req, res) => {
   const { sellable, srp } = invSrpSellable(req.body);
   const cost = invCost(req.body);
   const image_url = (req.body.image_url || '').trim() || null;
+  const product_line = (req.body.product_line || '').trim() || null;
   const r = await run(`
-    INSERT INTO inventory_items (name, category, tracks_size, unit, low_stock_threshold, srp, sellable, cost, image_url)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *
-  `, [name.trim(), category, !!tracks_size, unit || 'pcs', Number(low_stock_threshold) || 10, srp, sellable, cost, image_url]);
+    INSERT INTO inventory_items (name, category, tracks_size, unit, low_stock_threshold, srp, sellable, cost, image_url, product_line)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *
+  `, [name.trim(), category, !!tracks_size, unit || 'pcs', Number(low_stock_threshold) || 10, srp, sellable, cost, image_url, product_line]);
   res.status(201).json(r.rows[0]);
 }));
 
@@ -2131,8 +2132,9 @@ app.put('/api/inventory/items/:id', auth, invManage, wrap(async (req, res) => {
   const { sellable, srp } = invSrpSellable(req.body, existing);
   const cost = invCost(req.body, existing);
   const image_url = 'image_url' in req.body ? ((req.body.image_url || '').trim() || null) : existing.image_url;
-  await run('UPDATE inventory_items SET name=?, category=?, tracks_size=?, unit=?, low_stock_threshold=?, srp=?, sellable=?, cost=?, image_url=? WHERE id=?',
-    [m.name, m.category, !!m.tracks_size, m.unit || 'pcs', Number(m.low_stock_threshold) || 10, srp, sellable, cost, image_url, req.params.id]);
+  const product_line = 'product_line' in req.body ? ((req.body.product_line || '').trim() || null) : existing.product_line;
+  await run('UPDATE inventory_items SET name=?, category=?, tracks_size=?, unit=?, low_stock_threshold=?, srp=?, sellable=?, cost=?, image_url=?, product_line=? WHERE id=?',
+    [m.name, m.category, !!m.tracks_size, m.unit || 'pcs', Number(m.low_stock_threshold) || 10, srp, sellable, cost, image_url, product_line, req.params.id]);
   res.json(await get('SELECT * FROM inventory_items WHERE id = ?', [req.params.id]));
 }));
 

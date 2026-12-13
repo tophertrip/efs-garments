@@ -46,6 +46,11 @@ export const TABS = [
 export const SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL', '5XL'];
 export const INVENTORY_CATEGORIES = ['Raw Materials', 'Accessories', 'Packaging', 'Office Supplies', 'Uniforms', 'Plain Uniforms'];
 
+// Product lines (business lineups) — orthogonal to category/group. A finished
+// good belongs to a line; raw materials can stay Unassigned (shared). Add new
+// lines here (e.g. future RTW ready-to-wear products sold in their own lineup).
+export const PRODUCT_LINES = ['MCGI Cares', 'Committee Uniforms', 'RTW'];
+
 // Inventory is organised into two top-level groups (tabs). Each groups several
 // categories; the item list + category chips are scoped to the active group.
 export const INVENTORY_GROUPS = [

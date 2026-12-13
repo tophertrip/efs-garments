@@ -518,3 +518,9 @@ ALTER TABLE users ALTER COLUMN pin DROP NOT NULL;
 -- Optional item photo link (hosted image URL, e.g. Cloudinary) on inventory.
 -- ---------------------------------------------------------------------------
 ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS image_url TEXT;
+
+-- ---------------------------------------------------------------------------
+-- Product line (business lineup, e.g. 'MCGI Cares', 'Committee Uniforms',
+-- 'RTW'). Orthogonal to category/group; null = Unassigned (shared stock).
+-- ---------------------------------------------------------------------------
+ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS product_line TEXT;
