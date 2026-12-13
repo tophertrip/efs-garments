@@ -24,6 +24,9 @@ export default function ProjectAgreement() {
   const downpayment = Math.round(total * 0.6 * 100) / 100;
   const balance = Math.round((total - downpayment) * 100) / 100;
   const customer = project.customer_company || project.customer_name || '____________________';
+  // The contact person's name, shown alongside the company when both exist.
+  const customerPerson = project.customer_company && project.customer_name ? project.customer_name : '';
+  const clientPrintedName = project.customer_name || project.customer_company || '';
   const today = fmtDate(new Date().toISOString());
 
   return (
@@ -54,8 +57,8 @@ export default function ProjectAgreement() {
         <p className="text-sm text-gray-700 leading-relaxed mb-5">
           This Agreement is entered into on <b>{today}</b> by and between
           <b> EFS Garments Manufacturing</b> (the &ldquo;Company&rdquo;) and
-          <b> {customer}</b> (the &ldquo;Client&rdquo;) for the production of the items
-          described below.
+          <b> {customer}</b>{customerPerson && <>, represented by <b>{customerPerson}</b>,</>} (the
+          &ldquo;Client&rdquo;) for the production of the items described below.
         </p>
 
         {/* Project / job order meta */}
@@ -142,6 +145,7 @@ export default function ProjectAgreement() {
         {/* Signatures */}
         <div className="grid grid-cols-2 gap-10 mt-12 text-sm">
           <div className="text-center">
+            <div className="font-bold text-navy pb-1 min-h-[1.25rem]">{clientPrintedName}</div>
             <div className="border-t border-gray-400 pt-2">Client Signature over Printed Name</div>
             <div className="text-gray-400 text-xs mt-1">Date: ____________________</div>
           </div>
