@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { peso, fmtDate, PAYMENT_METHODS, PAYMENT_METHOD_LABEL } from '../constants';
-import { Card, Spinner, Button, Input, Select, Empty, ConfirmDialog } from '../components';
+import { Card, Spinner, Button, Input, Select, Empty, ConfirmDialog , PageHeader } from '../components';
 import { useAuth } from '../auth';
 import PaymentModal from '../PaymentModal';
 
@@ -156,10 +156,7 @@ export default function Payments() {
 
   return (
     <div>
-      <div className="mb-6">
-        <h1 className="text-2xl font-extrabold text-navy">Payments</h1>
-        <p className="text-gray-500 text-sm">Collections across confirmed job orders</p>
-      </div>
+      <PageHeader title="Payments" subtitle="Collections across confirmed job orders" />
 
       {/* 1. Sales overview cards */}
       <div className="grid grid-cols-2 lg:grid-cols-3 gap-4 mb-8">

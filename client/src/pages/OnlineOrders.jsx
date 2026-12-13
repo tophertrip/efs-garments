@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { peso, fmtDateTime } from '../constants';
-import { Card, Spinner, Button, Modal, Empty, ConfirmDialog } from '../components';
+import { Card, Spinner, Button, Modal, Empty, ConfirmDialog , PageHeader } from '../components';
 
 const STATUS = {
   pending: { label: 'Pending', cls: 'bg-amber-100 text-amber-800 border-amber-300' },
@@ -31,13 +31,9 @@ export default function OnlineOrders() {
 
   return (
     <div>
-      <div className="flex items-center justify-between flex-wrap gap-2 mb-4">
-        <div>
-          <h1 className="text-2xl font-extrabold text-navy">Ordering Form</h1>
-          <p className="text-sm text-gray-500">Orders submitted through your public order form. Confirming marks the order as confirmed (stock is not changed).</p>
-        </div>
-        <a href="/order" target="_blank" rel="noreferrer" className="text-sm font-semibold text-navy border border-gray-200 rounded-lg px-3 py-2 hover:bg-cloud">🌐 View public form ↗</a>
-      </div>
+      <PageHeader title="Ordering Form" subtitle="Orders submitted through your public order form. Confirming marks the order as confirmed (stock is not changed).">
+        <a href="/order" target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-sm font-semibold text-navy border border-gray-300 bg-white rounded-lg px-4 py-2 hover:bg-gray-50 transition whitespace-nowrap">🌐 View public form ↗</a>
+      </PageHeader>
 
       <div className="flex gap-1.5 mb-4 flex-wrap">
         {FILTERS.map(([key, label]) => (

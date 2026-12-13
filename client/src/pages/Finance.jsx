@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { EXPENSE_CATEGORIES, expenseColor, PAYMENT_METHODS, PAYMENT_METHOD_LABEL, peso, fmtDate } from '../constants';
-import { Card, Spinner, Button, Modal, Field, Input, Textarea, Select, ConfirmDialog } from '../components';
+import { Card, Spinner, Button, Modal, Field, Input, Textarea, Select, ConfirmDialog , PageHeader } from '../components';
 import CategoryManager from '../CategoryManager';
 
 const manageRoles = ['admin', 'superadmin', 'finance'];
@@ -243,18 +243,12 @@ export default function Finance() {
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-6 flex-wrap gap-3 print:hidden">
-        <div>
-          <h1 className="text-2xl font-extrabold text-navy">Finance</h1>
-          <p className="text-gray-500 text-sm">Expenses, categorized spending, and cash-flow summary</p>
-        </div>
-        <div className="flex gap-2 flex-wrap">
-          <Button variant="outline" onClick={exportCsv} disabled={!rows.length}>⬇ Export CSV</Button>
-          <Button variant="outline" onClick={() => window.print()}>🖨️ Print / PDF</Button>
-          {isAdmin && <Button variant="outline" onClick={() => setShowCats(true)}>🏷 Categories</Button>}
-          {canManage && <Button variant="gold" onClick={() => setModal(true)}>+ Add Expense</Button>}
-        </div>
-      </div>
+      <PageHeader title="Finance" subtitle="Expenses, categorized spending, and cash-flow summary" className="print:hidden">
+        <Button variant="outline" onClick={exportCsv} disabled={!rows.length}>⬇ Export CSV</Button>
+        <Button variant="outline" onClick={() => window.print()}>🖨️ Print / PDF</Button>
+        {isAdmin && <Button variant="outline" onClick={() => setShowCats(true)}>🏷 Categories</Button>}
+        {canManage && <Button variant="gold" onClick={() => setModal(true)}>+ Add Expense</Button>}
+      </PageHeader>
 
       {showCats && (
         <CategoryManager

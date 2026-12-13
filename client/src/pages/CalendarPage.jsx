@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { STAGES, STAGE_MAP, fmtDate } from '../constants';
-import { Card, Spinner, Button, StageBadge, CategoryBadge, DaysLeft } from '../components';
+import { Card, Spinner, Button, StageBadge, CategoryBadge, DaysLeft , PageHeader } from '../components';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December'];
@@ -66,30 +66,24 @@ export default function CalendarPage() {
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-6 flex-wrap gap-3">
-        <div>
-          <h1 className="text-2xl font-extrabold text-navy">Calendar</h1>
-          <p className="text-gray-500 text-sm">Job orders by target date — {monthCount} due this month</p>
+      <PageHeader title="Calendar" subtitle={`Job orders by target date — ${monthCount} due this month`}>
+        {view === 'calendar' && (
+          <>
+            <Button variant="outline" onClick={prev} className="px-3">←</Button>
+            <Button variant="outline" onClick={goToday}>Today</Button>
+            <Button variant="outline" onClick={next} className="px-3">→</Button>
+          </>
+        )}
+        <div className="flex gap-1 bg-cloud rounded-lg p-1">
+          {[['calendar', '📅 Calendar'], ['list', '☰ List']].map(([k, lbl]) => (
+            <button key={k} onClick={() => setView(k)}
+              className={`px-3 py-1 rounded-md text-xs font-semibold transition ${
+                view === k ? 'bg-navy text-white' : 'text-gray-500 hover:text-navy'}`}>
+              {lbl}
+            </button>
+          ))}
         </div>
-        <div className="flex items-center gap-2 flex-wrap">
-          {view === 'calendar' && (
-            <>
-              <Button variant="outline" onClick={prev} className="px-3">←</Button>
-              <Button variant="outline" onClick={goToday}>Today</Button>
-              <Button variant="outline" onClick={next} className="px-3">→</Button>
-            </>
-          )}
-          <div className="flex gap-1 bg-cloud rounded-lg p-1">
-            {[['calendar', '📅 Calendar'], ['list', '☰ List']].map(([k, lbl]) => (
-              <button key={k} onClick={() => setView(k)}
-                className={`px-3 py-1 rounded-md text-xs font-semibold transition ${
-                  view === k ? 'bg-navy text-white' : 'text-gray-500 hover:text-navy'}`}>
-                {lbl}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
+      </PageHeader>
 
       {view === 'list' ? (
         <Card className="overflow-hidden">

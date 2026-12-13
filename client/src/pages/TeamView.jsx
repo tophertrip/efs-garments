@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { STAGE_MAP, nextStageKey, fmtDate } from '../constants';
-import { Card, Spinner, Button, CategoryBadge, PriorityBadge, DaysLeft, Empty } from '../components';
+import { Card, Spinner, Button, CategoryBadge, PriorityBadge, DaysLeft, Empty , PageHeader } from '../components';
 
 // Stages each role is responsible for, in pipeline order.
 const ROLE_STAGES = {
@@ -55,12 +55,7 @@ export default function TeamView() {
 
   return (
     <div>
-      <div className="mb-6">
-        <h1 className="text-2xl font-extrabold text-navy">Hi {user.name.split(' ')[0]} 👋</h1>
-        <p className="text-gray-500 text-sm">
-          You handle <b>{stageLabels}</b>. Here's what needs your attention.
-        </p>
-      </div>
+      <PageHeader title={`Hi ${user.name.split(' ')[0]} 👋`} subtitle={<>You handle <b>{stageLabels}</b>. Here's what needs your attention.</>} />
 
       {/* One section per stage this role owns */}
       {stageKeys.map((sk) => {

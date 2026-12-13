@@ -6,7 +6,7 @@ import { parseCsv, downloadText } from '../csv';
 import { useCategories } from '../categories';
 import { useAuth } from '../auth';
 import { usePermissions } from '../permissions';
-import { Card, Spinner, Button, StageBadge, CategoryBadge, PriorityBadge, DaysLeft, Input, Select, Money } from '../components';
+import { Card, Spinner, Button, StageBadge, CategoryBadge, PriorityBadge, DaysLeft, Input, Select, Money , PageHeader } from '../components';
 import ProjectForm from '../ProjectForm';
 import CategoryManager from '../CategoryManager';
 
@@ -148,19 +148,13 @@ export default function ProjectsList() {
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-6 flex-wrap gap-3">
-        <div>
-          <h1 className="text-2xl font-extrabold text-navy">Projects</h1>
-          <p className="text-gray-500 text-sm">{projects.length} job order{projects.length !== 1 ? 's' : ''}</p>
-        </div>
-        <div className="flex gap-2 flex-wrap">
-          <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden" onChange={onImportFile} />
-          <Button variant="outline" onClick={() => fileRef.current?.click()} disabled={importing}>{importing ? 'Importing…' : '⬆ Import CSV'}</Button>
-          <Button variant="outline" onClick={exportCsv}>⬇ Export CSV</Button>
-          {isAdmin && <Button variant="outline" onClick={() => setShowCats(true)}>🏷 Categories</Button>}
-          <Button variant="gold" onClick={() => setShowForm(true)}>+ New Project</Button>
-        </div>
-      </div>
+      <PageHeader title="Projects" subtitle={`${projects.length} job order${projects.length !== 1 ? 's' : ''}`}>
+        <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden" onChange={onImportFile} />
+        <Button variant="outline" onClick={() => fileRef.current?.click()} disabled={importing}>{importing ? 'Importing…' : '⬆ Import CSV'}</Button>
+        <Button variant="outline" onClick={exportCsv}>⬇ Export CSV</Button>
+        {isAdmin && <Button variant="outline" onClick={() => setShowCats(true)}>🏷 Categories</Button>}
+        <Button variant="gold" onClick={() => setShowForm(true)}>+ New Project</Button>
+      </PageHeader>
 
       {showCats && (
         <CategoryManager

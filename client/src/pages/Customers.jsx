@@ -3,7 +3,7 @@ import { useParams, useNavigate, Link } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { fmtDate, peso } from '../constants';
-import { Card, Spinner, Button, Modal, Field, Input, Select, Empty, ConfirmDialog, StageBadge } from '../components';
+import { Card, Spinner, Button, Modal, Field, Input, Select, Empty, ConfirmDialog, StageBadge , PageHeader } from '../components';
 import CategoryManager from '../CategoryManager';
 
 const DEFAULT_SOURCES = ['Referral', 'Social Media'];
@@ -324,20 +324,12 @@ export default function Customers() {
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-6 flex-wrap gap-3">
-        <div>
-          <h1 className="text-2xl font-extrabold text-navy">Customers</h1>
-          <p className="text-gray-500 text-sm">
-            {filtered.length} of {customers.length} customer{customers.length !== 1 ? 's' : ''}
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" onClick={exportCsv} disabled={!filtered.length}>⬇ Export CSV</Button>
-          {isAdmin && <Button variant="outline" onClick={() => setShowCats(true)}>🏷 Sources</Button>}
-          {isAdmin && <Button variant="outline" onClick={() => setShowTypes(true)}>👥 Types</Button>}
-          <Button variant="gold" onClick={() => setShow(true)}>+ New Customer</Button>
-        </div>
-      </div>
+      <PageHeader title="Customers" subtitle={`${filtered.length} of ${customers.length} customer${customers.length !== 1 ? 's' : ''}`}>
+        <Button variant="outline" onClick={exportCsv} disabled={!filtered.length}>⬇ Export CSV</Button>
+        {isAdmin && <Button variant="outline" onClick={() => setShowCats(true)}>🏷 Sources</Button>}
+        {isAdmin && <Button variant="outline" onClick={() => setShowTypes(true)}>👥 Types</Button>}
+        <Button variant="gold" onClick={() => setShow(true)}>+ New Customer</Button>
+      </PageHeader>
 
       {showCats && (
         <CategoryManager

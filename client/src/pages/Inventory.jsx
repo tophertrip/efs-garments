@@ -3,7 +3,7 @@ import { api } from '../api';
 import { useAuth } from '../auth';
 import { SIZES, INVENTORY_CATEGORIES, INVENTORY_GROUPS, SIZED_CATEGORIES, fmtDate, peso } from '../constants';
 import { parseCsv, downloadText } from '../csv';
-import { Card, Spinner, Button, Modal, Field, Input, Select, ConfirmDialog } from '../components';
+import { Card, Spinner, Button, Modal, Field, Input, Select, ConfirmDialog , PageHeader } from '../components';
 import LowStockCard from '../LowStock';
 
 const canManageRoles = ['admin', 'superadmin', 'purchasing'];
@@ -404,12 +404,8 @@ export default function Inventory() {
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-6 flex-wrap gap-3">
-        <div>
-          <h1 className="text-2xl font-extrabold text-navy">Inventory</h1>
-          <p className="text-gray-500 text-sm">Stock on hand · {items.length} item{items.length !== 1 ? 's' : ''}</p>
-        </div>
-        <div className="flex gap-2 flex-wrap print:hidden">
+      <PageHeader title="Inventory" subtitle={`Stock on hand · ${items.length} item${items.length !== 1 ? 's' : ''}`} className="print:hidden">
+        <div className="flex gap-2 flex-wrap">
           {canManage && <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden" onChange={onImportFile} />}
           {canManage && <Button variant="outline" onClick={() => fileRef.current?.click()} disabled={importing}>{importing ? 'Importing…' : '⬆ Import CSV'}</Button>}
           <Button variant="outline" onClick={exportSummaryCsv} disabled={!items.length}>⬇ Export CSV</Button>
@@ -419,7 +415,7 @@ export default function Inventory() {
           <Button variant="outline" onClick={() => setModal('adjust')}>⚖ Adjust</Button>
           {canManage && <Button variant="gold" onClick={() => setModal('item')}>+ New Item</Button>}
         </div>
-      </div>
+      </PageHeader>
 
       {importMsg && (
         <div className={`rounded-lg px-4 py-3 mb-4 text-sm print:hidden ${importMsg.ok ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-700'}`}>

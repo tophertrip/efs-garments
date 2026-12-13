@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { peso, fmtDate, fmtDateTime, PAYMENT_METHODS, PAYMENT_METHOD_LABEL, SIZED_CATEGORIES } from '../constants';
 import { useAuth } from '../auth';
-import { Card, Spinner, Button, Modal, Field, Input, Textarea, Select, ConfirmDialog } from '../components';
+import { Card, Spinner, Button, Modal, Field, Input, Textarea, Select, ConfirmDialog , PageHeader } from '../components';
 import CategoryManager from '../CategoryManager';
 
 const UOMS = ['pcs', 'box', 'pack', 'dozen', 'set', 'pair', 'kg', 'g', 'liter', 'meter', 'yard', 'roll'];
@@ -902,12 +902,7 @@ export default function Store() {
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
-        <div>
-          <h1 className="text-2xl font-extrabold text-navy">Point of Sale</h1>
-          <p className="text-gray-500 text-sm">Ring sales, manage products & pricing across {stores.length} store{stores.length !== 1 ? 's' : ''}</p>
-        </div>
-      </div>
+      <PageHeader title="Point of Sale" subtitle={`Ring sales, manage products & pricing across ${stores.length} store${stores.length !== 1 ? 's' : ''}`} />
 
       <div className="flex gap-1 bg-cloud rounded-lg p-1 mb-6 w-fit">
         {TABS.map((t) => (

@@ -3,7 +3,7 @@ import { api } from '../api';
 import { ROLE_LABELS, TABS, fmtDateTime } from '../constants';
 import { usePermissions } from '../permissions';
 import { useAuth } from '../auth';
-import { Card, Spinner, Button, Modal, Field, Input, Select, ConfirmDialog } from '../components';
+import { Card, Spinner, Button, Modal, Field, Input, Select, ConfirmDialog , PageHeader } from '../components';
 
 const ROLES = Object.keys(ROLE_LABELS);
 
@@ -210,13 +210,9 @@ export default function UserManagement() {
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-6 flex-wrap gap-3">
-        <div>
-          <h1 className="text-2xl font-extrabold text-navy">User Management</h1>
-          <p className="text-gray-500 text-sm">Manage accounts, passwords, and what each role can see</p>
-        </div>
+      <PageHeader title="User Management" subtitle="Manage accounts, passwords, and what each role can see">
         <Button variant="gold" onClick={() => setShowAdd(true)}>+ New User</Button>
-      </div>
+      </PageHeader>
 
       {/* Users + passwords */}
       <Card className="overflow-hidden mb-8">

@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { fmtDate, daysLeftLabel } from '../constants';
-import { Card, Spinner, Button, Modal, Field, Input, Textarea, Select, Empty } from '../components';
+import { Card, Spinner, Button, Modal, Field, Input, Textarea, Select, Empty , PageHeader } from '../components';
 
 function AddReminderModal({ users, projects, onClose, onSaved }) {
   const [form, setForm] = useState({ title: '', description: '', due_date: '', assigned_to: '', project_id: '' });
@@ -84,13 +84,9 @@ export default function Tasks() {
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-6 flex-wrap gap-3">
-        <div>
-          <h1 className="text-2xl font-extrabold text-navy">Reminders</h1>
-          <p className="text-gray-500 text-sm">{tasks.filter((t) => !t.is_done).length} open</p>
-        </div>
+      <PageHeader title="Reminders" subtitle={`${tasks.filter((t) => !t.is_done).length} open`}>
         <Button variant="gold" onClick={() => setShow(true)}>+ New Reminder</Button>
-      </div>
+      </PageHeader>
 
       <Card className="p-4 mb-4">
         <div className="flex flex-wrap gap-3">

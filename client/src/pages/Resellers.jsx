@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { peso, fmtDate, PAYMENT_METHODS, PAYMENT_METHOD_LABEL } from '../constants';
-import { Card, Spinner, Button, Modal, Field, Input, Textarea, Select, Empty, ConfirmDialog } from '../components';
+import { Card, Spinner, Button, Modal, Field, Input, Textarea, Select, Empty, ConfirmDialog , PageHeader } from '../components';
 
 // Receipt links must point to Google Drive.
 function isDriveUrl(u) {
@@ -563,16 +563,10 @@ export default function Resellers() {
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-5 flex-wrap gap-3">
-        <div>
-          <h1 className="text-2xl font-extrabold text-navy">Resellers</h1>
-          <p className="text-gray-500 text-sm">{resellers.length} reseller{resellers.length !== 1 ? 's' : ''} · {orders.length} order{orders.length !== 1 ? 's' : ''}</p>
-        </div>
-        <div className="flex gap-2">
-          {tab === 'directory' && <Button variant="gold" onClick={() => setShowReseller(true)}>+ New Reseller</Button>}
-          {tab === 'orders' && <Button variant="gold" onClick={() => { setEditOrder(null); setShowOrder(true); }} disabled={!resellers.length}>+ New Order</Button>}
-        </div>
-      </div>
+      <PageHeader title="Resellers" subtitle={`${resellers.length} reseller${resellers.length !== 1 ? 's' : ''} · ${orders.length} order${orders.length !== 1 ? 's' : ''}`}>
+        {tab === 'directory' && <Button variant="gold" onClick={() => setShowReseller(true)}>+ New Reseller</Button>}
+        {tab === 'orders' && <Button variant="gold" onClick={() => { setEditOrder(null); setShowOrder(true); }} disabled={!resellers.length}>+ New Order</Button>}
+      </PageHeader>
 
       {/* Tab bar */}
       <div className="flex gap-1 mb-6 bg-gray-100 rounded-xl p-1 w-full sm:w-auto sm:inline-flex overflow-x-auto">

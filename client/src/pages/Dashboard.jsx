@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { STAGES, CATEGORY_MAP } from '../constants';
-import { Card, Spinner, Button, CategoryBadge, PriorityBadge, DaysLeft } from '../components';
+import { Card, Spinner, Button, CategoryBadge, PriorityBadge, DaysLeft , PageHeader } from '../components';
 import ProjectForm from '../ProjectForm';
 
 function StatCard({ label, value, tone }) {
@@ -82,13 +82,9 @@ export default function Dashboard() {
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-6 flex-wrap gap-3">
-        <div>
-          <h1 className="text-2xl font-extrabold text-navy">Dashboard</h1>
-          <p className="text-gray-500 text-sm">Live view of every job order in production</p>
-        </div>
+      <PageHeader title="Dashboard" subtitle="Live view of every job order in production">
         <Button variant="gold" onClick={() => setShowForm(true)}>+ New Project</Button>
-      </div>
+      </PageHeader>
 
       <div className="grid grid-cols-2 lg:grid-cols-3 gap-4 mb-8">
         <StatCard label="Active Projects" value={stats.totalActive} tone="navy" />

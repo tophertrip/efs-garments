@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { peso } from '../constants';
 import { useCategories } from '../categories';
-import { Card, Spinner } from '../components';
+import { Card, Spinner , PageHeader } from '../components';
 
 const PIE_COLORS = ['#1B2A4A', '#F5A623', '#6366f1', '#10b981', '#ec4899', '#14b8a6', '#f97316', '#84cc16', '#a855f7', '#ef4444'];
 
@@ -142,10 +142,7 @@ export default function OwnerDashboard() {
 
   return (
     <div>
-      <div className="mb-6">
-        <h1 className="text-2xl font-extrabold text-navy">Owners Dashboard</h1>
-        <p className="text-gray-500 text-sm">Executive overview for {year}</p>
-      </div>
+      <PageHeader title="Owners Dashboard" subtitle={`Executive overview for ${year}`} />
 
       {/* Total collected sales — projects + POS */}
       <div className="mb-6 rounded-2xl p-6 bg-gradient-to-br from-navy to-navy-light text-white">

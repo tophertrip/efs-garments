@@ -50,20 +50,45 @@ export function Card({ children, className = '' }) {
   return <div className={`bg-white rounded-xl border border-gray-200 shadow-sm ${className}`}>{children}</div>;
 }
 
-export function Button({ children, variant = 'primary', className = '', ...props }) {
-  const base = 'inline-flex items-center justify-center gap-2 font-semibold rounded-lg px-4 py-2 text-sm transition disabled:opacity-50 disabled:cursor-not-allowed';
+export function Button({ children, variant = 'primary', size = 'md', className = '', ...props }) {
+  const base = 'inline-flex items-center justify-center gap-2 font-semibold rounded-lg transition whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-gold/60 focus-visible:ring-offset-1';
+  const sizes = {
+    sm: 'px-3 py-1.5 text-xs',
+    md: 'px-4 py-2 text-sm',
+  };
   const styles = {
-    primary: 'bg-navy text-white hover:bg-navy-light',
-    gold: 'bg-gold text-navy hover:bg-gold-dark',
+    primary: 'bg-navy text-white hover:bg-navy-light shadow-sm',
+    gold: 'bg-gold text-navy hover:bg-gold-dark shadow-sm',
     outline: 'border border-gray-300 text-gray-700 bg-white hover:bg-gray-50',
-    danger: 'bg-red-600 text-white hover:bg-red-700',
+    danger: 'bg-red-600 text-white hover:bg-red-700 shadow-sm',
     ghost: 'text-gray-600 hover:bg-gray-100',
   };
   return (
-    <button className={`${base} ${styles[variant]} ${className}`} {...props}>
+    <button className={`${base} ${sizes[size] || sizes.md} ${styles[variant]} ${className}`} {...props}>
       {children}
     </button>
   );
+}
+
+// Standard page header: title (+ optional subtitle) on the left, actions on the
+// right. Wraps cleanly on small screens. Use on every top-level page so headers
+// and their button rows line up consistently across the app.
+export function PageHeader({ title, subtitle, children, className = '' }) {
+  return (
+    <div className={`flex items-start justify-between gap-3 flex-wrap mb-6 ${className}`}>
+      <div className="min-w-0">
+        <h1 className="text-2xl font-extrabold text-navy leading-tight">{title}</h1>
+        {subtitle && <p className="text-gray-500 text-sm mt-0.5">{subtitle}</p>}
+      </div>
+      {children && <div className="flex items-center gap-2 flex-wrap">{children}</div>}
+    </div>
+  );
+}
+
+// Horizontal row for filters / secondary actions — consistent gap + wrapping,
+// bottom-aligned so inputs and buttons of different heights line up.
+export function Toolbar({ children, className = '' }) {
+  return <div className={`flex items-end gap-2 flex-wrap ${className}`}>{children}</div>;
 }
 
 export function Field({ label, children, required }) {

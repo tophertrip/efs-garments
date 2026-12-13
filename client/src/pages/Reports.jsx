@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { STAGE_MAP, peso } from '../constants';
 import { useCategories } from '../categories';
-import { Card, Spinner, Button, Select } from '../components';
+import { Card, Spinner, Button, Select , PageHeader } from '../components';
 
 const GROUP_OPTIONS = [
   { key: 'month', label: 'By Month' },
@@ -101,23 +101,19 @@ export default function Reports() {
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-6 flex-wrap gap-3">
-        <div>
-          <h1 className="text-2xl font-extrabold text-navy">Reports</h1>
-          <p className="text-gray-500 text-sm">Sales & production analytics — Confirmed orders only (excludes Inquiry & Quotation)</p>
-          {/* Shown only on the printout so the report is self-describing */}
-          <p className="hidden print:block text-xs text-gray-500 mt-1">
-            {groupTitle} · {opts.dateField === 'target' ? 'Target date' : 'Order date'}
-            {(opts.from || opts.to) ? ` · ${opts.from || '…'} → ${opts.to || '…'}` : ''}
-            {opts.status !== 'all' ? ` · ${opts.status.replace('_', ' ')} only` : ''}
-            {' · '}Generated {new Date().toLocaleString()}
-          </p>
-        </div>
-        <div className="flex gap-2 print:hidden">
+      <PageHeader title="Reports" subtitle="Sales & production analytics — Confirmed orders only (excludes Inquiry & Quotation)">
+        <div className="print:hidden flex gap-2">
           <Button variant="outline" onClick={() => window.print()}>🖨️ Print / PDF</Button>
           <Button variant="outline" onClick={exportCsv} disabled={!rows.length}>⬇ Export CSV</Button>
         </div>
-      </div>
+      </PageHeader>
+      {/* Shown only on the printout so the report is self-describing */}
+      <p className="hidden print:block text-xs text-gray-500 -mt-4 mb-4">
+        {groupTitle} · {opts.dateField === 'target' ? 'Target date' : 'Order date'}
+        {(opts.from || opts.to) ? ` · ${opts.from || '…'} → ${opts.to || '…'}` : ''}
+        {opts.status !== 'all' ? ` · ${opts.status.replace('_', ' ')} only` : ''}
+        {' · '}Generated {new Date().toLocaleString()}
+      </p>
 
       {/* Controls */}
       <Card className="p-4 mb-6 print:hidden">
