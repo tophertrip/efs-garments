@@ -2419,7 +2419,7 @@ async function inventoryItemsById() {
 // from inventory. { total, tracks_size, by_size }.
 function stockDescriptor(item, stockByItem, pendingByItem) {
   if (!item) return null;
-  const d = { inventory_item_id: item.id, tracks_size: !!item.tracks_size, image_url: item.image_url || null };
+  const d = { inventory_item_id: item.id, item_name: item.name, tracks_size: !!item.tracks_size, image_url: item.image_url || null };
   if (item.tracks_size) {
     const by = {};
     SIZE_LIST.forEach((s) => { by[s] = availFor(stockByItem, pendingByItem, item.id, s); });
@@ -2655,10 +2655,11 @@ app.post('/api/store/sales', auth, wrap(async (req, res) => {
       // Sellable uniform: SRP price + size (legacy SRP-priced path).
       price = item.srp != null ? Number(item.srp) : (Number(it.unit_price) || 0);
       invItemId = item.id;
+      name = item.name || prod.name; // show the inventory item's name
       if (item.tracks_size) {
         size = canonSize(it.size) || (it.size || '').toString().trim();
         if (!size) return res.status(400).json({ error: `Select a size for ${prod.name}.` });
-        name = `${prod.name} — ${size}`;
+        name = `${name} — ${size}`;
       }
       needKey[`${item.id}|${size || ''}`] = (needKey[`${item.id}|${size || ''}`] || 0) + qty;
       needLabel[`${item.id}|${size || ''}`] = `${item.name}${size ? ` (size ${size})` : ''}`;
@@ -2674,7 +2675,9 @@ app.post('/api/store/sales', auth, wrap(async (req, res) => {
         price = sp ? sp.price : (Number(it.unit_price) || 0);
       }
       variantId = variant?.id || null;
-      name = variant ? `${prod?.name || ''} — ${variant.name}` : (prod?.name || '');
+      // For stock-tracked (linked) products, show the inventory item's name.
+      const baseName = linked?.name || prod?.name || '';
+      name = variant ? `${baseName} — ${variant.name}` : baseName;
       sku = variant?.sku || prod?.sku || null;
       if (linked) {
         // Stock-tracked product (keeps its own price).

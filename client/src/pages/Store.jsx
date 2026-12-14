@@ -20,6 +20,9 @@ function StatusBadge({ status }) {
 // POS — checkout (modern tile layout, live inventory stock)
 // ===========================================================================
 
+// Display name — for inventory-linked products, show the inventory item's name
+// (e.g. "MCGI Cares Blue Collar Honeycomb") instead of the POS product name.
+function dispName(p) { return p.stock?.item_name || p.name; }
 // Stock available for a product (+ optional size), or null when not tracked.
 function stockAvail(p, size) {
   if (!p.stock) return null;
@@ -65,7 +68,7 @@ function POS({ stores, products, onSold }) {
   const shown = active.filter((p) => {
     if (cat && p.category !== cat) return false;
     if (!search) return true;
-    return `${p.name} ${p.sku || ''} ${p.category || ''}`.toLowerCase().includes(search.toLowerCase());
+    return `${p.name} ${p.stock?.item_name || ''} ${p.sku || ''} ${p.category || ''}`.toLowerCase().includes(search.toLowerCase());
   });
 
   const priceFor = (p) => p.prices?.[storeId];
@@ -111,21 +114,21 @@ function POS({ stores, products, onSold }) {
     if (needsPicker(p)) { setPicking(p); return; }
     // Simple product (optionally stock-tracked, non-sized).
     const avail = stockAvail(p, null);
-    if (avail != null && avail <= 0) { setError(`${p.name} is out of stock.`); return; }
-    pushLine({ product_id: p.id, name: p.name, sku: p.sku, unit_price: priceFor(p) ?? p.uniform?.srp, max: avail });
+    if (avail != null && avail <= 0) { setError(`${dispName(p)} is out of stock.`); return; }
+    pushLine({ product_id: p.id, name: dispName(p), sku: p.sku, unit_price: priceFor(p) ?? p.uniform?.srp, max: avail });
   }
   // Pick a variant (and its mapped size) from the picker.
   function pickVariant(p, v) {
     const size = p.stock?.tracks_size ? canonSize(v.name) : null;
     const avail = stockAvail(p, size);
     if (avail != null && avail <= 0) return;
-    pushLine({ product_id: p.id, variant_id: v.id, size, name: `${p.name} — ${v.name}`, sku: v.sku || p.sku, unit_price: variantPrice(p, v), max: avail });
+    pushLine({ product_id: p.id, variant_id: v.id, size, name: `${dispName(p)} — ${v.name}`, sku: v.sku || p.sku, unit_price: variantPrice(p, v), max: avail });
   }
   // Pick a size for a legacy SRP uniform.
   function pickUniformSize(p, size) {
     const avail = p.uniform?.stock_by_size?.[size] ?? 0;
     if (avail <= 0) return;
-    pushLine({ product_id: p.id, size, name: `${p.name} — ${size}`, sku: p.sku, unit_price: p.uniform.srp, max: avail });
+    pushLine({ product_id: p.id, size, name: `${dispName(p)} — ${size}`, sku: p.sku, unit_price: p.uniform.srp, max: avail });
   }
 
   function setQty(idx, qty) {
@@ -208,12 +211,12 @@ function POS({ stores, products, onSold }) {
                 <button key={p.id} onClick={() => onTileClick(p)} disabled={out}
                   className={`group text-left rounded-2xl border bg-white overflow-hidden transition shadow-sm ${out ? 'opacity-55 cursor-not-allowed border-gray-200' : 'border-gray-200 hover:border-gold hover:shadow-md active:scale-[.98]'}`}>
                   <div className="relative aspect-square bg-cloud">
-                    <Thumb src={img} name={p.name} />
+                    <Thumb src={img} name={dispName(p)} />
                     {stk != null && <StockPill n={stk} className="absolute top-1.5 right-1.5 shadow-sm" />}
                     {multi && !out && <span className="absolute bottom-1.5 left-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-white/90 text-navy shadow-sm">Choose size</span>}
                   </div>
                   <div className="p-2.5">
-                    <div className="font-semibold text-navy text-sm leading-tight line-clamp-2 min-h-[2.4em]">{p.name}</div>
+                    <div className="font-semibold text-navy text-sm leading-tight line-clamp-2 min-h-[2.4em]">{dispName(p)}</div>
                     <div className="mt-1 flex items-center justify-between gap-1">
                       <span className="font-bold text-navy text-sm">{priceLabel(p)}</span>
                       {p.category && <span className="text-[10px] text-gray-400 truncate">{p.category}</span>}
@@ -332,7 +335,7 @@ function VariantPicker({ product: p, storeId, onPickVariant, onPickUniformSize, 
   const uniformSizes = p.uniform?.tracks_size ? Object.entries(p.uniform.stock_by_size || {}) : null;
 
   return (
-    <Modal title={p.name} onClose={onClose}>
+    <Modal title={p.stock?.item_name || p.name} onClose={onClose}>
       <div className="space-y-3">
         <p className="text-xs text-gray-500">
           {p.stock ? 'Live stock shown per size — tap to add.' : 'Tap a size to add. (Made to order — no stock limit.)'}
