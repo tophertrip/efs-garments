@@ -2821,7 +2821,7 @@ app.delete('/api/store/sales/:id', auth, admin, wrap(async (req, res) => {
     await client.query('BEGIN');
     await client.query('DELETE FROM store_sale_items WHERE sale_id = $1', [req.params.id]);
     await client.query('DELETE FROM store_sales WHERE id = $1', [req.params.id]);
-    await writeStockTxns(client, stockLines.map((l) => ({ inventory_item_id: l.inventory_item_id, size: l.size, qty: l.qty })),
+    await writeStockTxns(client, stockLines.map((l) => ({ inventory_item_id: l.inventory_item_id, size: l.size, qty: Math.round(Number(l.qty)) || 0 })),
       'in', `Reversal — deleted POS sale #${req.params.id}`, req.user.id);
     await client.query('COMMIT');
   } catch (e) {
