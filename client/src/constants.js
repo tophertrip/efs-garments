@@ -44,6 +44,26 @@ export const TABS = [
 
 // Inventory.
 export const SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL', '5XL'];
+
+// Normalize a free-text size / variant name (e.g. "SMALL", "2XL", "Small -")
+// to a canonical inventory size token (S, XXL, …). Used to map POS size
+// variants onto inventory per-size stock.
+const SIZE_ALIASES = {
+  XS: 'XS', 'EXTRA SMALL': 'XS', XSMALL: 'XS',
+  S: 'S', SMALL: 'S', SM: 'S',
+  M: 'M', MEDIUM: 'M', MED: 'M',
+  L: 'L', LARGE: 'L', LG: 'L',
+  XL: 'XL', 'EXTRA LARGE': 'XL', '1XL': 'XL',
+  XXL: 'XXL', '2XL': 'XXL', '2X': 'XXL', XXLARGE: 'XXL',
+  '3XL': '3XL', '3X': '3XL', XXXL: '3XL',
+  '4XL': '4XL', '4X': '4XL',
+  '5XL': '5XL', '5X': '5XL',
+};
+export function canonSize(name) {
+  if (!name) return '';
+  const k = String(name).toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+  return SIZE_ALIASES[k] || SIZE_ALIASES[k.replace(/\s+/g, '')] || k;
+}
 export const INVENTORY_CATEGORIES = ['Raw Materials', 'Accessories', 'Packaging', 'Office Supplies', 'Uniforms', 'Plain Uniforms'];
 
 // Product lines (business lineups) — orthogonal to category/group. A finished

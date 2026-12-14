@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
-import { peso, fmtDate, fmtDateTime, PAYMENT_METHODS, PAYMENT_METHOD_LABEL, SIZED_CATEGORIES } from '../constants';
+import { peso, fmtDate, fmtDateTime, PAYMENT_METHODS, PAYMENT_METHOD_LABEL, SIZED_CATEGORIES, canonSize } from '../constants';
 import { useAuth } from '../auth';
 import { Card, Spinner, Button, Modal, Field, Input, Textarea, Select, ConfirmDialog , PageHeader } from '../components';
 import CategoryManager from '../CategoryManager';
@@ -17,13 +17,36 @@ function StatusBadge({ status }) {
 }
 
 // ===========================================================================
-// POS — checkout
+// POS — checkout (modern tile layout, live inventory stock)
 // ===========================================================================
+
+// Stock available for a product (+ optional size), or null when not tracked.
+function stockAvail(p, size) {
+  if (!p.stock) return null;
+  if (p.stock.tracks_size) return size ? (p.stock.by_size?.[size] ?? 0) : p.stock.total;
+  return p.stock.total;
+}
+// Small coloured stock pill.
+function StockPill({ n, className = '' }) {
+  if (n == null) return null;
+  const tone = n <= 0 ? 'bg-red-100 text-red-700' : n <= 10 ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700';
+  const label = n <= 0 ? 'Out' : `${n} left`;
+  return <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${tone} ${className}`}>{label}</span>;
+}
+// Square product thumbnail — photo if available, else initials placeholder.
+function Thumb({ src, name }) {
+  const initials = (name || '?').replace(/[^A-Za-z0-9 ]/g, '').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '•';
+  if (src) return <img src={src} alt="" className="h-full w-full object-cover" onError={(e) => { e.currentTarget.style.display = 'none'; }} />;
+  return <div className="h-full w-full flex items-center justify-center bg-gradient-to-br from-navy to-navy-light text-white font-extrabold text-lg">{initials}</div>;
+}
+
 function POS({ stores, products, onSold }) {
   const activeStores = stores.filter((s) => s.is_active);
   const [storeId, setStoreId] = useState(activeStores[0]?.id ? String(activeStores[0].id) : '');
   const [search, setSearch] = useState('');
-  const [cart, setCart] = useState([]); // { product_id, name, sku, unit_price, qty, discount }
+  const [cat, setCat] = useState('');
+  const [cart, setCart] = useState([]); // { key, product_id, variant_id, size, name, sku, unit_price, qty, discount, max }
+  const [picking, setPicking] = useState(null); // product whose variant/size picker is open
   const [customer, setCustomer] = useState('');
   const [method, setMethod] = useState('cash');
   const [orderDiscount, setOrderDiscount] = useState('');
@@ -31,45 +54,95 @@ function POS({ stores, products, onSold }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState('');
-  const [lastSaleId, setLastSaleId] = useState(null); // for the receipt
+  const [lastSaleId, setLastSaleId] = useState(null);
   const [showReceipt, setShowReceipt] = useState(false);
 
   // Changing store resets the cart (prices differ per store).
   function pickStore(v) { setStoreId(v); setCart([]); setDone(''); setOrderDiscount(''); setDiscountNote(''); }
 
-  const sellable = useMemo(() => products.filter((p) => (p.status || 'active') !== 'inactive'), [products]);
-  const shown = sellable.filter((p) => {
+  const active = useMemo(() => products.filter((p) => (p.status || 'active') !== 'inactive'), [products]);
+  const categories = useMemo(() => [...new Set(active.map((p) => p.category).filter(Boolean))].sort(), [active]);
+  const shown = active.filter((p) => {
+    if (cat && p.category !== cat) return false;
     if (!search) return true;
     return `${p.name} ${p.sku || ''} ${p.category || ''}`.toLowerCase().includes(search.toLowerCase());
   });
 
-  function priceFor(p) { return p.prices?.[storeId]; }
-  // A variant's own price wins; otherwise it uses the product's store price.
-  function variantPrice(p, v) { return v.price != null ? v.price : priceFor(p); }
+  const priceFor = (p) => p.prices?.[storeId];
+  const variantPrice = (p, v) => (v.price != null ? v.price : priceFor(p));
+  // Effective price list for tile display.
+  function priceRange(p) {
+    if (p.uniform) return [p.uniform.srp, p.uniform.srp];
+    if (p.variants?.length) {
+      const vals = p.variants.map((v) => variantPrice(p, v)).filter((x) => x != null);
+      if (!vals.length) return [null, null];
+      return [Math.min(...vals), Math.max(...vals)];
+    }
+    const pr = priceFor(p);
+    return [pr, pr];
+  }
+  function priceLabel(p) {
+    const [lo, hi] = priceRange(p);
+    if (lo == null) return 'no price';
+    return lo === hi ? peso(lo) : `${peso(lo)}–${peso(hi)}`;
+  }
+  // Does a tap on this tile need a size/variant picker?
+  const needsPicker = (p) => (p.variants?.length > 0) || (p.uniform?.tracks_size);
+  const tileStock = (p) => (p.stock ? p.stock.total : (p.uniform ? p.uniform.stock : null));
 
-  function addLine(p, opts = {}) {
-    const { variant, size } = opts;
-    // Sellable uniform → SRP price; else variant/store price.
-    const price = p.uniform ? p.uniform.srp : (variant ? variantPrice(p, variant) : priceFor(p));
-    if (price == null) return;
-    setDone('');
-    const key = `${p.id}:${variant?.id || ''}:${size || ''}`;
-    const name = size ? `${p.name} — ${size}` : (variant ? `${p.name} — ${variant.name}` : p.name);
+  function pushLine({ product_id, variant_id, size, name, sku, unit_price, max }) {
+    if (unit_price == null) { setError('That item has no price set.'); return; }
+    setError(''); setDone('');
+    const key = `${product_id}:${variant_id || ''}:${size || ''}`;
     setCart((c) => {
       const i = c.findIndex((l) => l.key === key);
-      if (i >= 0) { const n = [...c]; n[i] = { ...n[i], qty: n[i].qty + 1 }; return n; }
-      return [...c, { key, product_id: p.id, variant_id: variant?.id || null, size: size || null, name, sku: variant?.sku || p.sku, unit_price: price, qty: 1, discount: 0 }];
+      if (i >= 0) {
+        const n = [...c];
+        const cap = max == null ? Infinity : max;
+        n[i] = { ...n[i], qty: Math.min(n[i].qty + 1, cap) };
+        return n;
+      }
+      return [...c, { key, product_id, variant_id: variant_id || null, size: size || null, name, sku: sku || null, unit_price, qty: 1, discount: 0, max: max == null ? null : max }];
     });
   }
-  function updateLine(idx, k, v) {
-    setCart((c) => c.map((l, i) => (i === idx ? { ...l, [k]: v } : l)));
+
+  // Tap a product tile.
+  function onTileClick(p) {
+    if (needsPicker(p)) { setPicking(p); return; }
+    // Simple product (optionally stock-tracked, non-sized).
+    const avail = stockAvail(p, null);
+    if (avail != null && avail <= 0) { setError(`${p.name} is out of stock.`); return; }
+    pushLine({ product_id: p.id, name: p.name, sku: p.sku, unit_price: priceFor(p) ?? p.uniform?.srp, max: avail });
   }
-  function removeLine(idx) { setCart((c) => c.filter((_, i) => i !== idx)); }
+  // Pick a variant (and its mapped size) from the picker.
+  function pickVariant(p, v) {
+    const size = p.stock?.tracks_size ? canonSize(v.name) : null;
+    const avail = stockAvail(p, size);
+    if (avail != null && avail <= 0) return;
+    pushLine({ product_id: p.id, variant_id: v.id, size, name: `${p.name} — ${v.name}`, sku: v.sku || p.sku, unit_price: variantPrice(p, v), max: avail });
+  }
+  // Pick a size for a legacy SRP uniform.
+  function pickUniformSize(p, size) {
+    const avail = p.uniform?.stock_by_size?.[size] ?? 0;
+    if (avail <= 0) return;
+    pushLine({ product_id: p.id, size, name: `${p.name} — ${size}`, sku: p.sku, unit_price: p.uniform.srp, max: avail });
+  }
+
+  function setQty(idx, qty) {
+    setCart((c) => c.map((l, i) => {
+      if (i !== idx) return l;
+      const cap = l.max == null ? Infinity : l.max;
+      return { ...l, qty: Math.max(1, Math.min(Math.round(qty) || 1, cap)) };
+    }));
+  }
+  const setDisc = (idx, v) => setCart((c) => c.map((l, i) => (i === idx ? { ...l, discount: Math.max(0, Number(v) || 0) } : l)));
+  const removeLine = (idx) => setCart((c) => c.filter((_, i) => i !== idx));
 
   const subtotal = cart.reduce((a, l) => a + l.qty * l.unit_price, 0);
   const lineDisc = cart.reduce((a, l) => a + (Number(l.discount) || 0), 0);
   const discTotal = lineDisc + (Number(orderDiscount) || 0);
   const total = Math.max(0, subtotal - discTotal);
+  const cartCount = cart.reduce((a, l) => a + l.qty, 0);
 
   async function checkout() {
     if (!storeId) { setError('Select a store first'); return; }
@@ -93,8 +166,8 @@ function POS({ stores, products, onSold }) {
   }
 
   return (
-    <div className="grid lg:grid-cols-5 gap-4">
-      {/* Product picker */}
+    <div className="grid lg:grid-cols-5 gap-4 items-start">
+      {/* Catalog */}
       <div className="lg:col-span-3 space-y-3">
         <div className="flex gap-2 flex-wrap items-end">
           <label className="block">
@@ -104,97 +177,62 @@ function POS({ stores, products, onSold }) {
             </Select>
           </label>
           <label className="block flex-1 min-w-[180px]">
-            <span className="block text-xs font-semibold text-gray-500 mb-1">Search products</span>
-            <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Name, SKU, category…" />
+            <span className="block text-xs font-semibold text-gray-500 mb-1">Search</span>
+            <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="🔍 Name, SKU, category…" />
           </label>
         </div>
-        <Card className="overflow-hidden">
-          <div className="max-h-[460px] overflow-y-auto divide-y divide-gray-100">
-            {shown.length === 0 && <div className="text-center text-gray-400 py-10 text-sm">No products found.</div>}
+
+        {/* Category chips */}
+        {categories.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {['', ...categories].map((c) => (
+              <button key={c || 'all'} onClick={() => setCat(c)}
+                className={`text-xs font-semibold px-3 py-1.5 rounded-full border transition ${cat === c ? 'bg-navy text-white border-navy' : 'bg-white text-gray-600 border-gray-300 hover:border-navy'}`}>
+                {c || 'All'}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Product grid */}
+        {shown.length === 0 ? (
+          <Card className="p-10 text-center text-gray-400 text-sm">No products found.</Card>
+        ) : (
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             {shown.map((p) => {
-              // Sellable uniform — priced at SRP, drawn from live (per-size) stock.
-              if (p.uniform) {
-                const u = p.uniform;
-                if (u.tracks_size) {
-                  const sizes = Object.entries(u.stock_by_size || {});
-                  return (
-                    <div key={p.id} className="px-4 py-3">
-                      <div className="min-w-0">
-                        <div className="font-semibold text-navy truncate">{p.name}</div>
-                        <div className="text-xs text-gray-400">{p.category ? `${p.category} · ` : ''}SRP {peso(u.srp)} · {u.stock} in stock</div>
-                      </div>
-                      <div className="flex flex-wrap gap-1.5 mt-2">
-                        {sizes.length === 0 ? <span className="text-xs text-red-500 font-semibold">Out of stock</span> :
-                          sizes.map(([sz, q]) => (
-                            <button key={sz} onClick={() => addLine(p, { size: sz })}
-                              className="text-xs font-semibold rounded-full border px-2.5 py-1 transition border-navy/30 text-navy hover:bg-navy hover:text-white">
-                              {sz} · {q}
-                            </button>
-                          ))}
-                      </div>
-                    </div>
-                  );
-                }
-                const noStock = u.stock <= 0;
-                return (
-                  <button key={p.id} onClick={() => addLine(p)} disabled={noStock}
-                    className={`w-full flex items-center gap-3 px-4 py-3 text-left ${noStock ? 'opacity-50 cursor-not-allowed' : 'hover:bg-cloud'}`}>
-                    <div className="flex-1 min-w-0">
-                      <div className="font-semibold text-navy truncate">{p.name}</div>
-                      <div className="text-xs text-gray-400">{p.category ? `${p.category} · ` : ''}{u.stock} in stock</div>
-                    </div>
-                    <div className="text-right shrink-0">{noStock ? <span className="text-xs text-red-500">Out of stock</span> : <span className="font-bold text-navy">{peso(u.srp)}</span>}</div>
-                  </button>
-                );
-              }
-              const hasVariants = p.variants && p.variants.length > 0;
-              if (hasVariants) {
-                return (
-                  <div key={p.id} className="px-4 py-3">
-                    <div className="flex items-center justify-between">
-                      <div className="min-w-0">
-                        <div className="font-semibold text-navy truncate">{p.name}</div>
-                        <div className="text-xs text-gray-400">{p.sku || '—'}{p.category ? ` · ${p.category}` : ''} · {p.uom} · {p.variants.length} variants</div>
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5 mt-2">
-                      {p.variants.map((v) => {
-                        const vp = variantPrice(p, v);
-                        const noPrice = vp == null;
-                        return (
-                          <button key={v.id} onClick={() => addLine(p, { variant: v })} disabled={noPrice}
-                            className={`text-xs font-semibold rounded-full border px-2.5 py-1 transition ${noPrice ? 'opacity-40 cursor-not-allowed border-gray-200 text-gray-400' : 'border-navy/30 text-navy hover:bg-navy hover:text-white'}`}>
-                            {v.name} · {noPrice ? 'no price' : peso(vp)}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              }
-              const price = priceFor(p);
-              const noPrice = price == null;
+              const img = p.stock?.image_url || null;
+              const stk = tileStock(p);
+              const out = stk != null && stk <= 0;
+              const multi = needsPicker(p);
               return (
-                <button key={p.id} onClick={() => addLine(p)} disabled={noPrice}
-                  className={`w-full flex items-center gap-3 px-4 py-3 text-left ${noPrice ? 'opacity-50 cursor-not-allowed' : 'hover:bg-cloud'}`}>
-                  <div className="flex-1 min-w-0">
-                    <div className="font-semibold text-navy truncate">{p.name}</div>
-                    <div className="text-xs text-gray-400">{p.sku || '—'}{p.category ? ` · ${p.category}` : ''} · {p.uom}</div>
+                <button key={p.id} onClick={() => onTileClick(p)} disabled={out}
+                  className={`group text-left rounded-2xl border bg-white overflow-hidden transition shadow-sm ${out ? 'opacity-55 cursor-not-allowed border-gray-200' : 'border-gray-200 hover:border-gold hover:shadow-md active:scale-[.98]'}`}>
+                  <div className="relative aspect-square bg-cloud">
+                    <Thumb src={img} name={p.name} />
+                    {stk != null && <StockPill n={stk} className="absolute top-1.5 right-1.5 shadow-sm" />}
+                    {multi && !out && <span className="absolute bottom-1.5 left-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-white/90 text-navy shadow-sm">Choose size</span>}
                   </div>
-                  <div className="text-right shrink-0">
-                    {noPrice ? <span className="text-xs text-gray-400">no price</span> : <span className="font-bold text-navy">{peso(price)}</span>}
+                  <div className="p-2.5">
+                    <div className="font-semibold text-navy text-sm leading-tight line-clamp-2 min-h-[2.4em]">{p.name}</div>
+                    <div className="mt-1 flex items-center justify-between gap-1">
+                      <span className="font-bold text-navy text-sm">{priceLabel(p)}</span>
+                      {p.category && <span className="text-[10px] text-gray-400 truncate">{p.category}</span>}
+                    </div>
                   </div>
                 </button>
               );
             })}
           </div>
-        </Card>
+        )}
       </div>
 
       {/* Cart */}
-      <div className="lg:col-span-2">
-        <Card className="p-4 sticky top-4">
-          <h2 className="font-bold text-navy mb-3">🧾 Current Sale</h2>
+      <div className="lg:col-span-2 lg:sticky lg:top-4">
+        <Card className="p-4">
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="font-bold text-navy">🧾 Current Sale</h2>
+            {cartCount > 0 && <span className="text-xs font-semibold text-gray-400">{cartCount} item{cartCount !== 1 ? 's' : ''}</span>}
+          </div>
           {error && <div className="bg-red-50 text-red-700 text-sm rounded-lg px-3 py-2 mb-2">{error}</div>}
           {done && (
             <div className="bg-green-50 text-green-700 text-sm rounded-lg px-3 py-2 mb-2">
@@ -207,24 +245,35 @@ function POS({ stores, products, onSold }) {
             </div>
           )}
           {cart.length === 0 ? (
-            <p className="text-gray-400 text-sm py-6 text-center">Tap products to add them here.</p>
+            <div className="text-gray-400 text-sm py-10 text-center">
+              <div className="text-3xl mb-2">🛒</div>
+              Tap a product to add it here.
+            </div>
           ) : (
-            <div className="space-y-2 mb-3 max-h-[300px] overflow-y-auto">
+            <div className="space-y-2 mb-3 max-h-[46vh] overflow-y-auto pr-0.5">
               {cart.map((l, i) => (
-                <div key={l.key} className="border border-gray-100 rounded-lg p-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-navy text-sm truncate">{l.name}</span>
-                    <button onClick={() => removeLine(i)} className="text-xs text-red-500 shrink-0">✕</button>
+                <div key={l.key} className="border border-gray-100 rounded-xl p-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="font-semibold text-navy text-sm leading-tight">{l.name}</span>
+                    <button onClick={() => removeLine(i)} className="text-gray-300 hover:text-red-500 shrink-0 text-sm">✕</button>
                   </div>
-                  <div className="flex items-center gap-2 mt-1 text-xs">
-                    <span className="text-gray-500">{peso(l.unit_price)}</span>
-                    <span className="text-gray-300">×</span>
-                    <input type="number" min="1" value={l.qty} onChange={(e) => updateLine(i, 'qty', Math.max(1, Number(e.target.value) || 1))}
-                      className="w-14 rounded border border-gray-300 px-1.5 py-1" />
-                    <span className="text-gray-400 ml-1">Disc ₱</span>
-                    <input type="number" min="0" value={l.discount} onChange={(e) => updateLine(i, 'discount', Math.max(0, Number(e.target.value) || 0))}
-                      className="w-16 rounded border border-gray-300 px-1.5 py-1" />
-                    <span className="ml-auto font-semibold text-navy">{peso(Math.max(0, l.qty * l.unit_price - (Number(l.discount) || 0)))}</span>
+                  <div className="flex items-center gap-2 mt-2">
+                    {/* Qty stepper */}
+                    <div className="inline-flex items-center rounded-lg border border-gray-200 overflow-hidden">
+                      <button onClick={() => setQty(i, l.qty - 1)} className="w-7 h-7 text-navy hover:bg-cloud font-bold">−</button>
+                      <input type="number" min="1" value={l.qty} onChange={(e) => setQty(i, Number(e.target.value))}
+                        className="w-10 h-7 text-center text-sm border-x border-gray-200 focus:outline-none" />
+                      <button onClick={() => setQty(i, l.qty + 1)} disabled={l.max != null && l.qty >= l.max}
+                        className="w-7 h-7 text-navy hover:bg-cloud font-bold disabled:opacity-30">+</button>
+                    </div>
+                    <span className="text-xs text-gray-400">× {peso(l.unit_price)}</span>
+                    {l.max != null && l.qty >= l.max && <span className="text-[10px] text-amber-600 font-semibold">max</span>}
+                    <span className="ml-auto font-bold text-navy text-sm">{peso(Math.max(0, l.qty * l.unit_price - (Number(l.discount) || 0)))}</span>
+                  </div>
+                  <div className="flex items-center gap-1 mt-1.5">
+                    <span className="text-[11px] text-gray-400">Disc ₱</span>
+                    <input type="number" min="0" value={l.discount} onChange={(e) => setDisc(i, e.target.value)}
+                      className="w-16 rounded border border-gray-200 px-1.5 py-0.5 text-xs" />
                   </div>
                 </div>
               ))}
@@ -258,8 +307,66 @@ function POS({ stores, products, onSold }) {
         </Card>
       </div>
 
+      {/* Variant / size picker */}
+      {picking && (
+        <VariantPicker
+          product={picking} storeId={storeId}
+          onPickVariant={(v) => pickVariant(picking, v)}
+          onPickUniformSize={(s) => pickUniformSize(picking, s)}
+          onClose={() => setPicking(null)} />
+      )}
+
       {showReceipt && lastSaleId && <Receipt id={lastSaleId} onClose={() => setShowReceipt(false)} />}
     </div>
+  );
+}
+
+// Size / variant chooser. Stays open so several sizes can be added quickly.
+function VariantPicker({ product: p, storeId, onPickVariant, onPickUniformSize, onClose }) {
+  const [added, setAdded] = useState({}); // key -> count
+  const bump = (k) => setAdded((a) => ({ ...a, [k]: (a[k] || 0) + 1 }));
+  const priceFor = (prod) => prod.prices?.[storeId];
+  const variantPrice = (prod, v) => (v.price != null ? v.price : priceFor(prod));
+
+  // Legacy SRP uniform with sizes.
+  const uniformSizes = p.uniform?.tracks_size ? Object.entries(p.uniform.stock_by_size || {}) : null;
+
+  return (
+    <Modal title={p.name} onClose={onClose}>
+      <div className="space-y-3">
+        <p className="text-xs text-gray-500">
+          {p.stock ? 'Live stock shown per size — tap to add.' : 'Tap a size to add. (Made to order — no stock limit.)'}
+        </p>
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+          {uniformSizes
+            ? uniformSizes.map(([sz, q]) => (
+                <button key={sz} onClick={() => { if (q > 0) { onPickUniformSize(sz); bump(sz); } }} disabled={q <= 0}
+                  className={`rounded-xl border p-3 text-center transition ${q <= 0 ? 'opacity-40 cursor-not-allowed border-gray-200' : 'border-gray-200 hover:border-gold hover:shadow-sm'}`}>
+                  <div className="font-bold text-navy">{sz}</div>
+                  <div className="text-xs text-gray-500">{peso(p.uniform.srp)}</div>
+                  <div className="mt-1"><StockPill n={q} /></div>
+                  {added[sz] > 0 && <div className="text-[10px] text-emerald-600 font-semibold mt-1">✓ {added[sz]} added</div>}
+                </button>
+              ))
+            : (p.variants || []).map((v) => {
+                const size = p.stock?.tracks_size ? canonSize(v.name) : null;
+                const avail = p.stock ? (p.stock.tracks_size ? (p.stock.by_size?.[size] ?? 0) : p.stock.total) : null;
+                const price = variantPrice(p, v);
+                const disabled = price == null || (avail != null && avail <= 0);
+                return (
+                  <button key={v.id} onClick={() => { if (!disabled) { onPickVariant(v); bump(v.id); } }} disabled={disabled}
+                    className={`rounded-xl border p-3 text-center transition ${disabled ? 'opacity-40 cursor-not-allowed border-gray-200' : 'border-gray-200 hover:border-gold hover:shadow-sm'}`}>
+                    <div className="font-bold text-navy text-sm leading-tight">{v.name}</div>
+                    <div className="text-xs text-gray-500">{price == null ? 'no price' : peso(price)}</div>
+                    {avail != null && <div className="mt-1"><StockPill n={avail} /></div>}
+                    {added[v.id] > 0 && <div className="text-[10px] text-emerald-600 font-semibold mt-1">✓ {added[v.id]} added</div>}
+                  </button>
+                );
+              })}
+        </div>
+        <div className="flex justify-end pt-1"><Button variant="gold" onClick={onClose}>Done</Button></div>
+      </div>
+    </Modal>
   );
 }
 

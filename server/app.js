@@ -2388,6 +2388,49 @@ app.delete('/api/stores/:id', auth, admin, wrap(async (req, res) => {
 // ===========================================================================
 const SIZE_LIST = ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL', '5XL'];
 
+// Normalize a free-text size / variant name to a canonical inventory size
+// token so POS size variants (SMALL, 2XL, …) map onto inventory per-size stock.
+const SIZE_ALIASES = {
+  XS: 'XS', 'EXTRA SMALL': 'XS', XSMALL: 'XS',
+  S: 'S', SMALL: 'S', SM: 'S',
+  M: 'M', MEDIUM: 'M', MED: 'M',
+  L: 'L', LARGE: 'L', LG: 'L',
+  XL: 'XL', 'EXTRA LARGE': 'XL', '1XL': 'XL',
+  XXL: 'XXL', '2XL': 'XXL', '2X': 'XXL', XXLARGE: 'XXL',
+  '3XL': '3XL', '3X': '3XL', XXXL: '3XL',
+  '4XL': '4XL', '4X': '4XL',
+  '5XL': '5XL', '5X': '5XL',
+};
+function canonSize(name) {
+  if (!name) return '';
+  const k = String(name).toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+  return SIZE_ALIASES[k] || SIZE_ALIASES[k.replace(/\s+/g, '')] || k;
+}
+// All inventory items referenced by store products (not just "sellable"),
+// keyed by id — so a linked product tracks stock without needing an SRP.
+async function inventoryItemsById() {
+  const rows = await query('SELECT id, name, tracks_size, image_url FROM inventory_items');
+  const by = {};
+  rows.forEach((r) => { by[r.id] = r; });
+  return by;
+}
+// Live stock descriptor for a store product linked to an inventory item.
+// Keeps the product's own (variant/store) pricing; only availability comes
+// from inventory. { total, tracks_size, by_size }.
+function stockDescriptor(item, stockByItem, pendingByItem) {
+  if (!item) return null;
+  const d = { inventory_item_id: item.id, tracks_size: !!item.tracks_size, image_url: item.image_url || null };
+  if (item.tracks_size) {
+    const by = {};
+    SIZE_LIST.forEach((s) => { by[s] = availFor(stockByItem, pendingByItem, item.id, s); });
+    d.by_size = by;
+    d.total = Object.values(by).reduce((a, b) => a + b, 0);
+  } else {
+    d.total = availFor(stockByItem, pendingByItem, item.id, '');
+  }
+  return d;
+}
+
 // On-hand per inventory item split by size: { [id]: { total, sizes: {size:qty} } }.
 async function uniformStockByItem() {
   const rows = await query(`
@@ -2460,11 +2503,19 @@ app.get('/api/store/products', auth, wrap(async (req, res) => {
   const variantsByProduct = {};
   variantRows.forEach((v) => { (variantsByProduct[v.product_id] = variantsByProduct[v.product_id] || []).push(v); });
   const sellable = await sellableItemsById();
+  const invItems = await inventoryItemsById();
   const stockByItem = await uniformStockByItem();
   const pendingByItem = await uniformPendingByItem();
   res.json(products.map((p) => {
     const item = p.inventory_item_id ? sellable[p.inventory_item_id] : null;
-    return { ...p, prices: byProduct[p.id] || {}, variants: variantsByProduct[p.id] || [], uniform: uniformDescriptor(item, stockByItem, pendingByItem) };
+    const linked = p.inventory_item_id ? invItems[p.inventory_item_id] : null;
+    return {
+      ...p,
+      prices: byProduct[p.id] || {},
+      variants: variantsByProduct[p.id] || [],
+      uniform: uniformDescriptor(item, stockByItem, pendingByItem),
+      stock: stockDescriptor(linked, stockByItem, pendingByItem),
+    };
   }));
 }));
 
@@ -2585,9 +2636,11 @@ app.post('/api/store/sales', auth, wrap(async (req, res) => {
   // resolved server-side. A sellable uniform is priced at its SRP and draws on
   // its live stock (per size); its stock is deducted when the sale is recorded.
   const sellable = await sellableItemsById();
+  const invItems = await inventoryItemsById();
   const stockByItem = await uniformStockByItem();
   const lines = [];
   const needKey = {};   // "itemId|size" -> qty (for stock check)
+  const needLabel = {}; // "itemId|size" -> readable label (for errors)
   let subtotal = 0, discountTotal = 0;
   for (const it of items) {
     const qty = Number(it.qty);
@@ -2595,19 +2648,24 @@ app.post('/api/store/sales', auth, wrap(async (req, res) => {
     if (!it.product_id || !qty || qty <= 0) continue;
     const prod = await get('SELECT name, sku, inventory_item_id FROM store_products WHERE id = ?', [it.product_id]);
     const item = prod?.inventory_item_id ? sellable[prod.inventory_item_id] : null;
+    const linked = prod?.inventory_item_id ? invItems[prod.inventory_item_id] : null;
     let price = null, name = prod?.name || '', sku = prod?.sku || null;
     let variantId = null, size = null, invItemId = null;
     if (item) {
-      // Sellable uniform: SRP price + size.
+      // Sellable uniform: SRP price + size (legacy SRP-priced path).
       price = item.srp != null ? Number(item.srp) : (Number(it.unit_price) || 0);
       invItemId = item.id;
       if (item.tracks_size) {
-        size = (it.size || '').toString().trim();
+        size = canonSize(it.size) || (it.size || '').toString().trim();
         if (!size) return res.status(400).json({ error: `Select a size for ${prod.name}.` });
         name = `${prod.name} — ${size}`;
       }
       needKey[`${item.id}|${size || ''}`] = (needKey[`${item.id}|${size || ''}`] || 0) + qty;
+      needLabel[`${item.id}|${size || ''}`] = `${item.name}${size ? ` (size ${size})` : ''}`;
     } else {
+      // Variant / store-priced product. Pricing is unchanged; if the product
+      // is linked to an inventory item, the sale also deducts live stock
+      // (size resolved from the variant name, e.g. "SMALL" → S).
       let variant = null;
       if (it.variant_id) variant = await get('SELECT id, name, sku, price::float AS price FROM store_product_variants WHERE id = ? AND product_id = ?', [it.variant_id, it.product_id]);
       if (variant && variant.price != null) price = variant.price;
@@ -2618,6 +2676,16 @@ app.post('/api/store/sales', auth, wrap(async (req, res) => {
       variantId = variant?.id || null;
       name = variant ? `${prod?.name || ''} — ${variant.name}` : (prod?.name || '');
       sku = variant?.sku || prod?.sku || null;
+      if (linked) {
+        // Stock-tracked product (keeps its own price).
+        if (linked.tracks_size) {
+          size = canonSize(variant?.name) || canonSize(it.size);
+          if (!size) return res.status(400).json({ error: `Select a size for ${prod.name}.` });
+        }
+        invItemId = linked.id;
+        needKey[`${linked.id}|${size || ''}`] = (needKey[`${linked.id}|${size || ''}`] || 0) + qty;
+        needLabel[`${linked.id}|${size || ''}`] = `${prod.name}${size ? ` (size ${size})` : ''}`;
+      }
     }
     const lineTotal = Math.max(0, qty * price - disc);
     subtotal += qty * price;
@@ -2630,8 +2698,8 @@ app.post('/api/store/sales', auth, wrap(async (req, res) => {
     const [itemId, sz] = k.split('|');
     const onHand = stockByItem[itemId]?.sizes?.[sz] || 0;
     if (need > onHand) {
-      const it = sellable[itemId];
-      return res.status(409).json({ error: `Not enough stock for ${it?.name || 'item'}${sz ? ` (size ${sz})` : ''} — only ${onHand} in stock.` });
+      const label = needLabel[k] || (sellable[itemId]?.name || invItems[itemId]?.name || 'item');
+      return res.status(409).json({ error: `Not enough stock for ${label} — only ${onHand} in stock.` });
     }
   }
   discountTotal += orderDiscount; // line discounts + order-level discount
@@ -2746,10 +2814,24 @@ app.put('/api/store/sales/:id', auth, admin, wrap(async (req, res) => {
 app.delete('/api/store/sales/:id', auth, admin, wrap(async (req, res) => {
   const sale = await get('SELECT id, total FROM store_sales WHERE id = ?', [req.params.id]);
   if (!sale) return res.status(404).json({ error: 'Sale not found' });
-  await run('DELETE FROM store_sale_items WHERE sale_id = ?', [req.params.id]);
-  await run('DELETE FROM store_sales WHERE id = ?', [req.params.id]);
+  // Restore any inventory stock this sale had deducted (reverse the OUT with an IN).
+  const stockLines = await query('SELECT inventory_item_id, size, qty FROM store_sale_items WHERE sale_id = ? AND inventory_item_id IS NOT NULL', [req.params.id]);
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('DELETE FROM store_sale_items WHERE sale_id = $1', [req.params.id]);
+    await client.query('DELETE FROM store_sales WHERE id = $1', [req.params.id]);
+    await writeStockTxns(client, stockLines.map((l) => ({ inventory_item_id: l.inventory_item_id, size: l.size, qty: l.qty })),
+      'in', `Reversal — deleted POS sale #${req.params.id}`, req.user.id);
+    await client.query('COMMIT');
+  } catch (e) {
+    await client.query('ROLLBACK');
+    throw e;
+  } finally {
+    client.release();
+  }
   req._activityLogged = true;
-  await logActivity(req.user.id, 'POS sale deleted', `Sale #${req.params.id} — total ${sale.total}`);
+  await logActivity(req.user.id, 'POS sale deleted', `Sale #${req.params.id} — total ${sale.total}${stockLines.length ? ` · restored ${stockLines.length} stock line(s)` : ''}`);
   res.json({ ok: true });
 }));
 
