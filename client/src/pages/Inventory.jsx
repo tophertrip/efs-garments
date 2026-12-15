@@ -5,6 +5,7 @@ import { SIZES, INVENTORY_CATEGORIES, INVENTORY_GROUPS, SIZED_CATEGORIES, PRODUC
 import { parseCsv, downloadText } from '../csv';
 import { Card, Spinner, Button, Modal, Field, Input, Select, ConfirmDialog , PageHeader } from '../components';
 import LowStockCard from '../LowStock';
+import InventoryForms from './InventoryForms';
 
 const canManageRoles = ['admin', 'superadmin', 'purchasing'];
 
@@ -326,6 +327,7 @@ export default function Inventory() {
   const [txns, setTxns] = useState([]);
   const [projects, setProjects] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [view, setView] = useState('stock'); // 'stock' | 'forms'
   const [group, setGroup] = useState(INVENTORY_GROUPS[0].key); // top-level tab
   const [cat, setCat] = useState('');             // category sub-filter within the tab
   const [line, setLine] = useState('');           // product-line filter ('' = all, '__none' = unassigned)
@@ -416,18 +418,32 @@ export default function Inventory() {
   return (
     <div>
       <PageHeader title="Inventory" subtitle={`Stock on hand · ${items.length} item${items.length !== 1 ? 's' : ''}`} className="print:hidden">
-        <div className="flex gap-2 flex-wrap">
-          {canManage && <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden" onChange={onImportFile} />}
-          {canManage && <Button variant="outline" onClick={() => fileRef.current?.click()} disabled={importing}>{importing ? 'Importing…' : '⬆ Import CSV'}</Button>}
-          <Button variant="outline" onClick={exportSummaryCsv} disabled={!items.length}>⬇ Export CSV</Button>
-          <Button variant="outline" onClick={() => window.print()}>🖨️ Print / PDF</Button>
-          <Button variant="outline" onClick={() => setModal('in')}>⬇ Log IN</Button>
-          <Button variant="outline" onClick={() => setModal('out')}>⬆ Log OUT</Button>
-          <Button variant="outline" onClick={() => setModal('adjust')}>⚖ Adjust</Button>
-          {canManage && <Button variant="gold" onClick={() => setModal('item')}>+ New Item</Button>}
-        </div>
+        {view === 'stock' && (
+          <div className="flex gap-2 flex-wrap">
+            {canManage && <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden" onChange={onImportFile} />}
+            {canManage && <Button variant="outline" onClick={() => fileRef.current?.click()} disabled={importing}>{importing ? 'Importing…' : '⬆ Import CSV'}</Button>}
+            <Button variant="outline" onClick={exportSummaryCsv} disabled={!items.length}>⬇ Export CSV</Button>
+            <Button variant="outline" onClick={() => window.print()}>🖨️ Print / PDF</Button>
+            <Button variant="outline" onClick={() => setModal('in')}>⬇ Log IN</Button>
+            <Button variant="outline" onClick={() => setModal('out')}>⬆ Log OUT</Button>
+            <Button variant="outline" onClick={() => setModal('adjust')}>⚖ Adjust</Button>
+            {canManage && <Button variant="gold" onClick={() => setModal('item')}>+ New Item</Button>}
+          </div>
+        )}
       </PageHeader>
 
+      {/* Stock / Forms tabs */}
+      <div className="flex gap-1 bg-cloud rounded-lg p-1 mb-4 w-fit print:hidden">
+        {[['stock', '📦 Stock'], ['forms', '📝 Forms']].map(([k, label]) => (
+          <button key={k} onClick={() => setView(k)}
+            className={`px-4 py-1.5 rounded-md text-sm font-semibold transition ${view === k ? 'bg-white text-navy shadow-sm' : 'text-gray-500 hover:text-navy'}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {view === 'forms' ? <InventoryForms /> : (
+      <>
       {importMsg && (
         <div className={`rounded-lg px-4 py-3 mb-4 text-sm print:hidden ${importMsg.ok ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-700'}`}>
           <div className="flex items-center justify-between gap-2">
@@ -588,6 +604,8 @@ export default function Inventory() {
           </table>
         </div>
       </Card>
+      </>
+      )}
 
       {modal === 'in' && <TxnModal type="in" items={items} projects={projects} onClose={() => setModal(null)} onSaved={refresh} />}
       {modal === 'out' && <TxnModal type="out" items={items} projects={projects} onClose={() => setModal(null)} onSaved={refresh} />}

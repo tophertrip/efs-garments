@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { SIZES, fmtDate, fmtDateTime } from '../constants';
-import { Card, Spinner, Button, Modal, Field, Input, Textarea, Select, ConfirmDialog, Empty, PageHeader } from '../components';
+import { Card, Spinner, Button, Modal, Field, Input, Textarea, Select, ConfirmDialog, Empty } from '../components';
 
 const canManageRoles = ['admin', 'superadmin', 'purchasing'];
 
@@ -319,10 +319,13 @@ export default function InventoryForms() {
 
   return (
     <div>
-      <PageHeader title="Inventory Forms" subtitle="Approval-gated stock requests & returns">
-        {canManage && <Button variant="outline" onClick={() => setCreate('request')}>📤 New Request</Button>}
-        {canManage && <Button variant="gold" onClick={() => setCreate('return')}>📥 New Return</Button>}
-      </PageHeader>
+      <div className="flex items-center justify-between gap-3 flex-wrap mb-4">
+        <p className="text-sm text-gray-500">Approval-gated stock requests &amp; returns — stock moves only when an admin approves.</p>
+        <div className="flex gap-2">
+          {canManage && <Button variant="outline" onClick={() => setCreate('request')}>📤 New Request</Button>}
+          {canManage && <Button variant="gold" onClick={() => setCreate('return')}>📥 New Return</Button>}
+        </div>
+      </div>
 
       {/* Type tabs */}
       <div className="flex gap-1 bg-cloud rounded-lg p-1 mb-4 w-fit">
