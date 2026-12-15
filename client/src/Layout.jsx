@@ -59,6 +59,8 @@ function buildNav(role, isAdmin, isSuperadmin, allowed) {
     if (isAdmin || allowed.includes(t.key)) {
       const label = t.key === 'tasks' ? (isAdmin ? 'Reminders' : 'My Tasks') : t.label;
       nav.push({ to: t.to, label, icon: t.icon });
+      // Inventory Forms (requests / returns) sit under Inventory access.
+      if (t.key === 'inventory') nav.push({ to: '/inventory-forms', label: 'Inventory Forms', icon: '📝' });
     }
   });
   if (isAdmin) nav.push({ to: '/online-orders', label: 'Ordering Form', icon: '🌐' });

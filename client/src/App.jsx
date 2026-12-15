@@ -19,6 +19,7 @@ import OwnerDashboard from './pages/OwnerDashboard';
 import Payments from './pages/Payments';
 import Finance from './pages/Finance';
 import Inventory from './pages/Inventory';
+import InventoryForms from './pages/InventoryForms';
 import Store from './pages/Store';
 import Resellers from './pages/Resellers';
 import PublicOrder from './pages/PublicOrder';
@@ -62,6 +63,7 @@ export default function App() {
       <Route path="/payments" element={<Protected tab="payments"><Payments /></Protected>} />
       <Route path="/finance" element={<Protected tab="finance"><Finance /></Protected>} />
       <Route path="/inventory" element={<Protected tab="inventory"><Inventory /></Protected>} />
+      <Route path="/inventory-forms" element={<Protected tab="inventory"><InventoryForms /></Protected>} />
       <Route path="/store" element={<Protected tab="store"><Store /></Protected>} />
       <Route path="/resellers" element={<Protected tab="resellers"><Resellers /></Protected>} />
       <Route path="/online-orders" element={<Protected adminOnly><OnlineOrders /></Protected>} />

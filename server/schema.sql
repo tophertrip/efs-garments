@@ -524,3 +524,33 @@ ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS image_url TEXT;
 -- 'RTW'). Orthogonal to category/group; null = Unassigned (shared stock).
 -- ---------------------------------------------------------------------------
 ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS product_line TEXT;
+
+-- ---------------------------------------------------------------------------
+-- Inventory Forms — Request (issue stock OUT) and Return (bring stock IN),
+-- approval-gated: stock moves only when an admin approves. Each form records a
+-- committee/department, a requested-by person, and a free-text purpose.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS inventory_forms (
+  id SERIAL PRIMARY KEY,
+  form_type TEXT NOT NULL,                 -- 'request' | 'return'
+  status TEXT NOT NULL DEFAULT 'pending',  -- 'pending' | 'approved' | 'rejected'
+  committee TEXT,                          -- committee / department
+  requested_by TEXT,                       -- person who requested / will receive
+  purpose TEXT,                            -- free-text reason
+  notes TEXT,
+  form_date DATE,
+  created_by INTEGER REFERENCES users(id),
+  created_at TIMESTAMPTZ DEFAULT now(),
+  approved_by INTEGER REFERENCES users(id),
+  approved_at TIMESTAMPTZ,
+  decided_note TEXT                         -- approver's note / rejection reason
+);
+CREATE TABLE IF NOT EXISTS inventory_form_items (
+  id SERIAL PRIMARY KEY,
+  form_id INTEGER REFERENCES inventory_forms(id) ON DELETE CASCADE,
+  item_id INTEGER REFERENCES inventory_items(id),
+  size TEXT,
+  qty INTEGER NOT NULL,
+  notes TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_inventory_form_items_form ON inventory_form_items(form_id);

@@ -2352,6 +2352,189 @@ app.post('/api/inventory/import', auth, invManage, wrap(async (req, res) => {
 }));
 
 // ---------------------------------------------------------------------------
+// INVENTORY FORMS — Request (issue OUT) / Return (bring IN), approval-gated.
+// Stock moves only on approval. Create/edit = admin or purchasing (invManage);
+// approve / reject / delete = admin only.
+// ---------------------------------------------------------------------------
+const formNumber = (f) => `${f.form_type === 'return' ? 'RET' : 'REQ'}-${String(f.id).padStart(4, '0')}`;
+
+async function loadForm(id) {
+  const f = await get(`
+    SELECT f.*, c.name AS created_by_name, a.name AS approved_by_name
+    FROM inventory_forms f
+    LEFT JOIN users c ON c.id = f.created_by
+    LEFT JOIN users a ON a.id = f.approved_by
+    WHERE f.id = ?`, [id]);
+  if (!f) return null;
+  const items = await query(`
+    SELECT fi.*, it.name AS item_name, it.category, it.unit, it.tracks_size
+    FROM inventory_form_items fi
+    LEFT JOIN inventory_items it ON it.id = fi.item_id
+    WHERE fi.form_id = ? ORDER BY fi.id`, [id]);
+  return { ...f, form_number: formNumber(f), items };
+}
+
+// List (newest first) with filters: type, status.
+app.get('/api/inventory/forms', auth, wrap(async (req, res) => {
+  const { type, status } = req.query;
+  const where = [];
+  const params = [];
+  if (type) { where.push('f.form_type = ?'); params.push(type); }
+  if (status) { where.push('f.status = ?'); params.push(status); }
+  const rows = await query(`
+    SELECT f.*, c.name AS created_by_name, a.name AS approved_by_name,
+           (SELECT COUNT(*)::int FROM inventory_form_items fi WHERE fi.form_id = f.id) AS item_count,
+           (SELECT COALESCE(SUM(fi.qty),0)::int FROM inventory_form_items fi WHERE fi.form_id = f.id) AS qty_total
+    FROM inventory_forms f
+    LEFT JOIN users c ON c.id = f.created_by
+    LEFT JOIN users a ON a.id = f.approved_by
+    ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+    ORDER BY f.created_at DESC, f.id DESC`, params);
+  res.json(rows.map((f) => ({ ...f, form_number: formNumber(f) })));
+}));
+
+app.get('/api/inventory/forms/:id', auth, wrap(async (req, res) => {
+  const f = await loadForm(req.params.id);
+  if (!f) return res.status(404).json({ error: 'Form not found' });
+  res.json(f);
+}));
+
+// Clean + validate incoming line items against inventory.
+async function cleanFormItems(items) {
+  const out = [];
+  for (const it of Array.isArray(items) ? items : []) {
+    const item_id = Number(it.item_id);
+    const qty = Math.round(Number(it.qty));
+    if (!item_id || !qty || qty <= 0) continue;
+    const inv = await get('SELECT id, name, tracks_size FROM inventory_items WHERE id = ?', [item_id]);
+    if (!inv) throw new Error('One of the items no longer exists.');
+    const size = inv.tracks_size ? canonSize(it.size) || (it.size || '').toString().trim() : null;
+    if (inv.tracks_size && !size) throw new Error(`Select a size for ${inv.name}.`);
+    out.push({ item_id, size, qty, notes: (it.notes || '').toString().trim() || null });
+  }
+  return out;
+}
+
+app.post('/api/inventory/forms', auth, invManage, wrap(async (req, res) => {
+  const b = req.body || {};
+  const form_type = b.form_type === 'return' ? 'return' : 'request';
+  let items;
+  try { items = await cleanFormItems(b.items); } catch (e) { return res.status(400).json({ error: e.message }); }
+  if (!items.length) return res.status(400).json({ error: 'Add at least one item.' });
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const r = await client.query(
+      `INSERT INTO inventory_forms (form_type, status, committee, requested_by, purpose, notes, form_date, created_by)
+       VALUES ($1,'pending',$2,$3,$4,$5,COALESCE($6, CURRENT_DATE),$7) RETURNING id`,
+      [form_type, (b.committee || '').trim() || null, (b.requested_by || '').trim() || null, (b.purpose || '').trim() || null, (b.notes || '').trim() || null, b.form_date || null, req.user.id]
+    );
+    const id = r.rows[0].id;
+    for (const it of items) {
+      await client.query('INSERT INTO inventory_form_items (form_id, item_id, size, qty, notes) VALUES ($1,$2,$3,$4,$5)',
+        [id, it.item_id, it.size, it.qty, it.notes]);
+    }
+    await client.query('COMMIT');
+    res.status(201).json(await loadForm(id));
+  } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
+}));
+
+// Edit — only while still pending.
+app.put('/api/inventory/forms/:id', auth, invManage, wrap(async (req, res) => {
+  const f = await get('SELECT * FROM inventory_forms WHERE id = ?', [req.params.id]);
+  if (!f) return res.status(404).json({ error: 'Form not found' });
+  if (f.status !== 'pending') return res.status(409).json({ error: 'Only pending forms can be edited.' });
+  const b = req.body || {};
+  let items;
+  try { items = await cleanFormItems(b.items); } catch (e) { return res.status(400).json({ error: e.message }); }
+  if (!items.length) return res.status(400).json({ error: 'Add at least one item.' });
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(
+      `UPDATE inventory_forms SET committee=$1, requested_by=$2, purpose=$3, notes=$4, form_date=COALESCE($5, form_date) WHERE id=$6`,
+      [(b.committee || '').trim() || null, (b.requested_by || '').trim() || null, (b.purpose || '').trim() || null, (b.notes || '').trim() || null, b.form_date || null, f.id]
+    );
+    await client.query('DELETE FROM inventory_form_items WHERE form_id = $1', [f.id]);
+    for (const it of items) {
+      await client.query('INSERT INTO inventory_form_items (form_id, item_id, size, qty, notes) VALUES ($1,$2,$3,$4,$5)',
+        [f.id, it.item_id, it.size, it.qty, it.notes]);
+    }
+    await client.query('COMMIT');
+    res.json(await loadForm(f.id));
+  } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
+}));
+
+// Approve — moves stock (request → OUT, return → IN). Admin only.
+app.post('/api/inventory/forms/:id/approve', auth, admin, wrap(async (req, res) => {
+  const f = await loadForm(req.params.id);
+  if (!f) return res.status(404).json({ error: 'Form not found' });
+  if (f.status !== 'pending') return res.status(409).json({ error: `This form is already ${f.status}.` });
+  if (!f.items.length) return res.status(400).json({ error: 'This form has no items.' });
+  const isRequest = f.form_type === 'request';
+  // Requests can't issue more than is on hand (per item + size).
+  if (isRequest) {
+    const stockByItem = await uniformStockByItem();
+    const need = {};
+    f.items.forEach((it) => { const k = `${it.item_id}|${it.size || ''}`; need[k] = (need[k] || 0) + it.qty; });
+    for (const [k, q] of Object.entries(need)) {
+      const [itemId, sz] = k.split('|');
+      const onHand = stockByItem[itemId]?.sizes?.[sz] || 0;
+      if (q > onHand) {
+        const nm = f.items.find((x) => String(x.item_id) === itemId)?.item_name || 'item';
+        return res.status(409).json({ error: `Not enough stock for ${nm}${sz ? ` (size ${sz})` : ''} — only ${onHand} on hand.` });
+      }
+    }
+  }
+  const note = (req.body?.decided_note || '').toString().trim() || null;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('UPDATE inventory_forms SET status=$1, approved_by=$2, approved_at=now(), decided_note=$3 WHERE id=$4',
+      ['approved', req.user.id, note, f.id]);
+    await writeStockTxns(client,
+      f.items.map((it) => ({ inventory_item_id: it.item_id, size: it.size, qty: it.qty })),
+      isRequest ? 'out' : 'in', `${isRequest ? 'Request' : 'Return'} ${f.form_number}`, req.user.id);
+    await client.query('COMMIT');
+  } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
+  req._activityLogged = true;
+  await logActivity(req.user.id, `Inventory ${isRequest ? 'request' : 'return'} approved`, `${f.form_number} · ${f.items.length} line(s)`);
+  res.json(await loadForm(f.id));
+}));
+
+// Reject — only from pending, no stock movement. Admin only.
+app.post('/api/inventory/forms/:id/reject', auth, admin, wrap(async (req, res) => {
+  const f = await get('SELECT * FROM inventory_forms WHERE id = ?', [req.params.id]);
+  if (!f) return res.status(404).json({ error: 'Form not found' });
+  if (f.status !== 'pending') return res.status(409).json({ error: `This form is already ${f.status}.` });
+  const note = (req.body?.decided_note || '').toString().trim() || null;
+  await run('UPDATE inventory_forms SET status=?, approved_by=?, approved_at=now(), decided_note=? WHERE id=?',
+    ['rejected', req.user.id, note, f.id]);
+  res.json(await loadForm(f.id));
+}));
+
+// Delete — reverses stock if the form was approved. Admin only.
+app.delete('/api/inventory/forms/:id', auth, admin, wrap(async (req, res) => {
+  const f = await loadForm(req.params.id);
+  if (!f) return res.status(404).json({ error: 'Form not found' });
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    if (f.status === 'approved') {
+      // Reverse the movement: request put stock OUT → add back IN, and vice-versa.
+      const isRequest = f.form_type === 'request';
+      await writeStockTxns(client,
+        f.items.map((it) => ({ inventory_item_id: it.item_id, size: it.size, qty: it.qty })),
+        isRequest ? 'in' : 'out', `Reversal — deleted ${f.form_number}`, req.user.id);
+    }
+    await client.query('DELETE FROM inventory_form_items WHERE form_id = $1', [f.id]);
+    await client.query('DELETE FROM inventory_forms WHERE id = $1', [f.id]);
+    await client.query('COMMIT');
+  } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
+  res.json({ ok: true });
+}));
+
+// ---------------------------------------------------------------------------
 // STORE — products + per-store pricing across multiple stores (admin-managed)
 // ---------------------------------------------------------------------------
 // Stores -------------------------------------------------------------------
