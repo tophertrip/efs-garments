@@ -554,3 +554,6 @@ CREATE TABLE IF NOT EXISTS inventory_form_items (
   notes TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_inventory_form_items_form ON inventory_form_items(form_id);
+
+-- Warehouse / storage location of an inventory item (e.g. "Rack A3, Bin 12").
+ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS warehouse_location TEXT;

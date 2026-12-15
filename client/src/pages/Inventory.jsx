@@ -23,6 +23,7 @@ function ItemModal({ item, defaultCategory, onClose, onSaved }) {
     srp: item?.srp ?? '',
     image_url: item?.image_url || '',
     product_line: item?.product_line || '',
+    warehouse_location: item?.warehouse_location || '',
   }));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -60,6 +61,10 @@ function ItemModal({ item, defaultCategory, onClose, onSaved }) {
             {PRODUCT_LINES.map((l) => <option key={l} value={l}>{l}</option>)}
           </Select>
           <p className="text-[11px] text-gray-400 mt-1">Which business lineup this item belongs to. Leave Unassigned for shared raw materials.</p>
+        </Field>
+        <Field label="Warehouse location">
+          <Input value={form.warehouse_location} onChange={(e) => set('warehouse_location', e.target.value)} placeholder="e.g. Rack A3 · Bin 12 · Main stockroom" />
+          <p className="text-[11px] text-gray-400 mt-1">Where this item is physically stored (optional).</p>
         </Field>
         <Field label="Cost of Good — COG (₱ per unit)">
           <Input type="number" min="0" step="0.01" value={form.cost} onChange={(e) => set('cost', e.target.value)} placeholder="e.g. 120.00" />
@@ -387,9 +392,9 @@ export default function Inventory() {
 
   const today = new Date().toISOString().slice(0, 10);
   function exportSummaryCsv() {
-    const headers = ['Item', 'Category', 'Unit', ...SIZES, 'Total', 'Low-stock threshold'];
+    const headers = ['Item', 'Category', 'Unit', 'Location', ...SIZES, 'Total', 'Low-stock threshold'];
     const rows = items.map((it) => [
-      it.name, it.category, it.unit,
+      it.name, it.category, it.unit, it.warehouse_location || '',
       ...SIZES.map((s) => (it.tracks_size ? (it.sizes[s] || 0) : '')),
       it.total, it.low_stock_threshold,
     ]);
@@ -528,6 +533,7 @@ export default function Inventory() {
                           : it.name}
                         <span className="text-gray-400 font-normal text-xs"> · {it.unit}</span>
                         {it.product_line && <span className="ml-2 inline-block text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-cloud text-navy border border-gray-200 align-middle whitespace-nowrap">{it.product_line}</span>}
+                        {it.warehouse_location && <span className="block text-[11px] font-normal text-gray-400 mt-0.5">📍 {it.warehouse_location}</span>}
                       </span>
                     </div>
                   </td>
