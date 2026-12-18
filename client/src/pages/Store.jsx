@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
-import { peso, fmtDate, fmtDateTime, PAYMENT_METHODS, PAYMENT_METHOD_LABEL, SIZED_CATEGORIES, canonSize } from '../constants';
+import { peso, fmtDate, fmtDateTime, PAYMENT_METHODS, PAYMENT_METHOD_LABEL, SIZED_CATEGORIES } from '../constants';
 import { useAuth } from '../auth';
 import { Card, Spinner, Button, Modal, Field, Input, Textarea, Select, ConfirmDialog , PageHeader } from '../components';
 import CategoryManager from '../CategoryManager';
@@ -17,23 +17,27 @@ function StatusBadge({ status }) {
 }
 
 // ===========================================================================
-// POS — checkout (modern tile layout, live inventory stock)
+// POS — checkout (modern tile layout, manual per-product stock)
 // ===========================================================================
 
 // Display name — for inventory-linked products, show the inventory item's name
 // (e.g. "MCGI Cares Blue Collar Honeycomb") instead of the POS product name.
-function dispName(p) { return p.stock?.item_name || p.name; }
-// Stock available for a product (+ optional size), or null when not tracked.
-function stockAvail(p, size) {
-  if (!p.stock) return null;
-  if (p.stock.tracks_size) return size ? (p.stock.by_size?.[size] ?? 0) : p.stock.total;
-  return p.stock.total;
+function dispName(p) { return p.inv_link?.item_name || p.name; }
+// Manual store stock (independent of the Inventory module). Per-variant when a
+// product has variants; product-level `on_hand` otherwise. May be negative.
+function variantStock(v) { return v?.stock == null ? null : Number(v.stock); }
+function productStock(p) {
+  if (p.variants?.length) {
+    const nums = p.variants.map((v) => v.stock).filter((x) => x != null).map(Number);
+    return nums.length ? nums.reduce((a, b) => a + b, 0) : 0;
+  }
+  return p.on_hand == null ? null : Number(p.on_hand);
 }
-// Small coloured stock pill.
+// Small coloured stock pill (allows negative counts).
 function StockPill({ n, className = '' }) {
   if (n == null) return null;
   const tone = n <= 0 ? 'bg-red-100 text-red-700' : n <= 10 ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700';
-  const label = n <= 0 ? 'Out' : `${n} left`;
+  const label = n < 0 ? `${n}` : n === 0 ? 'Out' : `${n} left`;
   return <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${tone} ${className}`}>{label}</span>;
 }
 // Square product thumbnail — photo if available, else initials placeholder.
@@ -68,14 +72,13 @@ function POS({ stores, products, onSold }) {
   const shown = active.filter((p) => {
     if (cat && p.category !== cat) return false;
     if (!search) return true;
-    return `${p.name} ${p.stock?.item_name || ''} ${p.sku || ''} ${p.category || ''}`.toLowerCase().includes(search.toLowerCase());
+    return `${p.name} ${p.inv_link?.item_name || ''} ${p.sku || ''} ${p.category || ''}`.toLowerCase().includes(search.toLowerCase());
   });
 
   const priceFor = (p) => p.prices?.[storeId];
   const variantPrice = (p, v) => (v.price != null ? v.price : priceFor(p));
   // Effective price list for tile display.
   function priceRange(p) {
-    if (p.uniform) return [p.uniform.srp, p.uniform.srp];
     if (p.variants?.length) {
       const vals = p.variants.map((v) => variantPrice(p, v)).filter((x) => x != null);
       if (!vals.length) return [null, null];
@@ -89,11 +92,11 @@ function POS({ stores, products, onSold }) {
     if (lo == null) return 'no price';
     return lo === hi ? peso(lo) : `${peso(lo)}–${peso(hi)}`;
   }
-  // Does a tap on this tile need a size/variant picker?
-  const needsPicker = (p) => (p.variants?.length > 0) || (p.uniform?.tracks_size);
-  const tileStock = (p) => (p.stock ? p.stock.total : (p.uniform ? p.uniform.stock : null));
+  // Does a tap on this tile need a variant picker?
+  const needsPicker = (p) => (p.variants?.length > 0);
+  const tileStock = (p) => productStock(p);
 
-  function pushLine({ product_id, variant_id, size, name, sku, unit_price, max }) {
+  function pushLine({ product_id, variant_id, size, name, sku, unit_price }) {
     if (unit_price == null) { setError('That item has no price set.'); return; }
     setError(''); setDone('');
     const key = `${product_id}:${variant_id || ''}:${size || ''}`;
@@ -101,42 +104,27 @@ function POS({ stores, products, onSold }) {
       const i = c.findIndex((l) => l.key === key);
       if (i >= 0) {
         const n = [...c];
-        const cap = max == null ? Infinity : max;
-        n[i] = { ...n[i], qty: Math.min(n[i].qty + 1, cap) };
+        n[i] = { ...n[i], qty: n[i].qty + 1 };
         return n;
       }
-      return [...c, { key, product_id, variant_id: variant_id || null, size: size || null, name, sku: sku || null, unit_price, qty: 1, discount: 0, max: max == null ? null : max }];
+      return [...c, { key, product_id, variant_id: variant_id || null, size: size || null, name, sku: sku || null, unit_price, qty: 1, discount: 0 }];
     });
   }
 
   // Tap a product tile.
   function onTileClick(p) {
     if (needsPicker(p)) { setPicking(p); return; }
-    // Simple product (optionally stock-tracked, non-sized).
-    const avail = stockAvail(p, null);
-    if (avail != null && avail <= 0) { setError(`${dispName(p)} is out of stock.`); return; }
-    pushLine({ product_id: p.id, name: dispName(p), sku: p.sku, unit_price: priceFor(p) ?? p.uniform?.srp, max: avail });
+    // Simple (variant-less) product. Stock may go negative — never blocked.
+    pushLine({ product_id: p.id, name: dispName(p), sku: p.sku, unit_price: priceFor(p) });
   }
-  // Pick a variant (and its mapped size) from the picker.
+  // Pick a variant from the picker. Stock is informational; selling is allowed
+  // even at or below zero (it just goes negative).
   function pickVariant(p, v) {
-    const size = p.stock?.tracks_size ? canonSize(v.name) : null;
-    const avail = stockAvail(p, size);
-    if (avail != null && avail <= 0) return;
-    pushLine({ product_id: p.id, variant_id: v.id, size, name: `${dispName(p)} — ${v.name}`, sku: v.sku || p.sku, unit_price: variantPrice(p, v), max: avail });
-  }
-  // Pick a size for a legacy SRP uniform.
-  function pickUniformSize(p, size) {
-    const avail = p.uniform?.stock_by_size?.[size] ?? 0;
-    if (avail <= 0) return;
-    pushLine({ product_id: p.id, size, name: `${dispName(p)} — ${size}`, sku: p.sku, unit_price: p.uniform.srp, max: avail });
+    pushLine({ product_id: p.id, variant_id: v.id, name: `${dispName(p)} — ${v.name}`, sku: v.sku || p.sku, unit_price: variantPrice(p, v) });
   }
 
   function setQty(idx, qty) {
-    setCart((c) => c.map((l, i) => {
-      if (i !== idx) return l;
-      const cap = l.max == null ? Infinity : l.max;
-      return { ...l, qty: Math.max(1, Math.min(Math.round(qty) || 1, cap)) };
-    }));
+    setCart((c) => c.map((l, i) => (i !== idx ? l : { ...l, qty: Math.max(1, Math.round(qty) || 1) })));
   }
   const setDisc = (idx, v) => setCart((c) => c.map((l, i) => (i === idx ? { ...l, discount: Math.max(0, Number(v) || 0) } : l)));
   const removeLine = (idx) => setCart((c) => c.filter((_, i) => i !== idx));
@@ -203,17 +191,16 @@ function POS({ stores, products, onSold }) {
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             {shown.map((p) => {
-              const img = p.stock?.image_url || null;
+              const img = p.inv_link?.image_url || null;
               const stk = tileStock(p);
-              const out = stk != null && stk <= 0;
               const multi = needsPicker(p);
               return (
-                <button key={p.id} onClick={() => onTileClick(p)} disabled={out}
-                  className={`group text-left rounded-2xl border bg-white overflow-hidden transition shadow-sm ${out ? 'opacity-55 cursor-not-allowed border-gray-200' : 'border-gray-200 hover:border-gold hover:shadow-md active:scale-[.98]'}`}>
+                <button key={p.id} onClick={() => onTileClick(p)}
+                  className="group text-left rounded-2xl border bg-white overflow-hidden transition shadow-sm border-gray-200 hover:border-gold hover:shadow-md active:scale-[.98]">
                   <div className="relative aspect-square bg-cloud">
                     <Thumb src={img} name={dispName(p)} />
                     {stk != null && <StockPill n={stk} className="absolute top-1.5 right-1.5 shadow-sm" />}
-                    {multi && !out && <span className="absolute bottom-1.5 left-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-white/90 text-navy shadow-sm">Choose size</span>}
+                    {multi && <span className="absolute bottom-1.5 left-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-white/90 text-navy shadow-sm">Choose size</span>}
                   </div>
                   <div className="p-2.5">
                     <div className="font-semibold text-navy text-sm leading-tight line-clamp-2 min-h-[2.4em]">{dispName(p)}</div>
@@ -266,11 +253,10 @@ function POS({ stores, products, onSold }) {
                       <button onClick={() => setQty(i, l.qty - 1)} className="w-7 h-7 text-navy hover:bg-cloud font-bold">−</button>
                       <input type="number" min="1" value={l.qty} onChange={(e) => setQty(i, Number(e.target.value))}
                         className="w-10 h-7 text-center text-sm border-x border-gray-200 focus:outline-none" />
-                      <button onClick={() => setQty(i, l.qty + 1)} disabled={l.max != null && l.qty >= l.max}
-                        className="w-7 h-7 text-navy hover:bg-cloud font-bold disabled:opacity-30">+</button>
+                      <button onClick={() => setQty(i, l.qty + 1)}
+                        className="w-7 h-7 text-navy hover:bg-cloud font-bold">+</button>
                     </div>
                     <span className="text-xs text-gray-400">× {peso(l.unit_price)}</span>
-                    {l.max != null && l.qty >= l.max && <span className="text-[10px] text-amber-600 font-semibold">max</span>}
                     <span className="ml-auto font-bold text-navy text-sm">{peso(Math.max(0, l.qty * l.unit_price - (Number(l.discount) || 0)))}</span>
                   </div>
                   <div className="flex items-center gap-1 mt-1.5">
@@ -315,7 +301,6 @@ function POS({ stores, products, onSold }) {
         <VariantPicker
           product={picking} storeId={storeId}
           onPickVariant={(v) => pickVariant(picking, v)}
-          onPickUniformSize={(s) => pickUniformSize(picking, s)}
           onClose={() => setPicking(null)} />
       )}
 
@@ -324,46 +309,32 @@ function POS({ stores, products, onSold }) {
   );
 }
 
-// Size / variant chooser. Stays open so several sizes can be added quickly.
-function VariantPicker({ product: p, storeId, onPickVariant, onPickUniformSize, onClose }) {
+// Variant chooser. Stays open so several sizes can be added quickly.
+function VariantPicker({ product: p, storeId, onPickVariant, onClose }) {
   const [added, setAdded] = useState({}); // key -> count
   const bump = (k) => setAdded((a) => ({ ...a, [k]: (a[k] || 0) + 1 }));
   const priceFor = (prod) => prod.prices?.[storeId];
   const variantPrice = (prod, v) => (v.price != null ? v.price : priceFor(prod));
 
-  // Legacy SRP uniform with sizes.
-  const uniformSizes = p.uniform?.tracks_size ? Object.entries(p.uniform.stock_by_size || {}) : null;
-
   return (
-    <Modal title={p.stock?.item_name || p.name} onClose={onClose}>
+    <Modal title={dispName(p)} onClose={onClose}>
       <div className="space-y-3">
         <p className="text-xs text-gray-500">Tap a size to add.</p>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-          {uniformSizes
-            ? uniformSizes.map(([sz, q]) => (
-                <button key={sz} onClick={() => { if (q > 0) { onPickUniformSize(sz); bump(sz); } }} disabled={q <= 0}
-                  className={`rounded-xl border p-3 text-center transition ${q <= 0 ? 'opacity-40 cursor-not-allowed border-gray-200' : 'border-gray-200 hover:border-gold hover:shadow-sm'}`}>
-                  <div className="font-bold text-navy">{sz}</div>
-                  <div className="text-xs text-gray-500">{peso(p.uniform.srp)}</div>
-                  <div className="mt-1"><StockPill n={q} /></div>
-                  {added[sz] > 0 && <div className="text-[10px] text-emerald-600 font-semibold mt-1">✓ {added[sz]} added</div>}
-                </button>
-              ))
-            : (p.variants || []).map((v) => {
-                const size = p.stock?.tracks_size ? canonSize(v.name) : null;
-                const avail = p.stock ? (p.stock.tracks_size ? (p.stock.by_size?.[size] ?? 0) : p.stock.total) : null;
-                const price = variantPrice(p, v);
-                const disabled = price == null || (avail != null && avail <= 0);
-                return (
-                  <button key={v.id} onClick={() => { if (!disabled) { onPickVariant(v); bump(v.id); } }} disabled={disabled}
-                    className={`rounded-xl border p-3 text-center transition ${disabled ? 'opacity-40 cursor-not-allowed border-gray-200' : 'border-gray-200 hover:border-gold hover:shadow-sm'}`}>
-                    <div className="font-bold text-navy text-sm leading-tight">{v.name}</div>
-                    <div className="text-xs text-gray-500">{price == null ? 'no price' : peso(price)}</div>
-                    {avail != null && <div className="mt-1"><StockPill n={avail} /></div>}
-                    {added[v.id] > 0 && <div className="text-[10px] text-emerald-600 font-semibold mt-1">✓ {added[v.id]} added</div>}
-                  </button>
-                );
-              })}
+          {(p.variants || []).map((v) => {
+            const avail = variantStock(v);
+            const price = variantPrice(p, v);
+            const disabled = price == null;
+            return (
+              <button key={v.id} onClick={() => { if (!disabled) { onPickVariant(v); bump(v.id); } }} disabled={disabled}
+                className={`rounded-xl border p-3 text-center transition ${disabled ? 'opacity-40 cursor-not-allowed border-gray-200' : 'border-gray-200 hover:border-gold hover:shadow-sm'}`}>
+                <div className="font-bold text-navy text-sm leading-tight">{v.name}</div>
+                <div className="text-xs text-gray-500">{price == null ? 'no price' : peso(price)}</div>
+                {avail != null && <div className="mt-1"><StockPill n={avail} /></div>}
+                {added[v.id] > 0 && <div className="text-[10px] text-emerald-600 font-semibold mt-1">✓ {added[v.id]} added</div>}
+              </button>
+            );
+          })}
         </div>
         <div className="flex justify-end pt-1"><Button variant="gold" onClick={onClose}>Done</Button></div>
       </div>
@@ -775,10 +746,11 @@ function ProductModal({ product, stores, onClose, onSaved }) {
     sku: product?.sku || '', name: product?.name || '', category: product?.category || '',
     description: product?.description || '', uom: product?.uom || 'pcs', status: product?.status || 'active',
     price: initialPrice,
+    stock: product?.on_hand ?? '',
     inventory_item_id: product?.inventory_item_id || '',
     public_orderable: !!product?.public_orderable,
   }));
-  const [variants, setVariants] = useState(() => (product?.variants || []).map((v) => ({ id: v.id, name: v.name, sku: v.sku || '', price: v.price ?? '' })));
+  const [variants, setVariants] = useState(() => (product?.variants || []).map((v) => ({ id: v.id, name: v.name, sku: v.sku || '', price: v.price ?? '', stock: v.stock ?? '' })));
   const [invItems, setInvItems] = useState([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -786,7 +758,7 @@ function ProductModal({ product, stores, onClose, onSaved }) {
   useEffect(() => { api.get('/inventory/items').then(setInvItems).catch(() => {}); }, []);
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
   const setVariant = (i, k, v) => setVariants((vs) => vs.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
-  const addVariant = () => setVariants((vs) => [...vs, { name: '', sku: '', price: '' }]);
+  const addVariant = () => setVariants((vs) => [...vs, { name: '', sku: '', price: '', stock: '' }]);
   const removeVariant = (i) => setVariants((vs) => vs.filter((_, j) => j !== i));
 
   async function submit(e) {
@@ -801,7 +773,11 @@ function ProductModal({ product, stores, onClose, onSaved }) {
       const prices = {};
       stores.forEach((s) => { prices[s.id] = priceVal; });
       const { price, ...rest } = form;
-      const body = { ...rest, prices, inventory_item_id: form.inventory_item_id || null, variants };
+      const body = {
+        ...rest, prices, inventory_item_id: form.inventory_item_id || null,
+        stock: form.stock === '' || form.stock == null ? 0 : Math.round(Number(form.stock)) || 0,
+        variants: variants.map((v) => ({ ...v, stock: v.stock === '' || v.stock == null ? 0 : Math.round(Number(v.stock)) || 0 })),
+      };
       if (editing) await api.put(`/store/products/${product.id}`, body);
       else await api.post('/store/products', body);
       onSaved(); onClose();
@@ -822,12 +798,19 @@ function ProductModal({ product, stores, onClose, onSaved }) {
           <Field label="Status"><Select value={form.status} onChange={(e) => set('status', e.target.value)}><option value="active">Active</option><option value="inactive">Inactive</option></Select></Field>
         </div>
         <Field label="Description"><Textarea rows={2} value={form.description} onChange={(e) => set('description', e.target.value)} placeholder="Optional notes about the item" /></Field>
-        <div>
-          <div className="text-xs font-semibold text-gray-500 mb-1">Price <span className="font-normal text-gray-400">(same on all stores)</span></div>
-          <div className="max-w-[200px]">
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <div className="text-xs font-semibold text-gray-500 mb-1">Price <span className="font-normal text-gray-400">(same on all stores)</span></div>
             <Input type="number" min="0" step="0.01" value={form.price ?? ''} onChange={(e) => set('price', e.target.value)} placeholder="₱0.00" />
+            <p className="text-[11px] text-gray-400 mt-1">Applies to every store{stores.length > 1 ? ` (${stores.length} stores)` : ''}.</p>
           </div>
-          <p className="text-[11px] text-gray-400 mt-1">This price applies to every store{stores.length > 1 ? ` (${stores.length} stores)` : ''}.</p>
+          {variants.length === 0 && (
+            <div>
+              <div className="text-xs font-semibold text-gray-500 mb-1">Stock on hand</div>
+              <Input type="number" step="1" value={form.stock ?? ''} onChange={(e) => set('stock', e.target.value)} placeholder="0" />
+              <p className="text-[11px] text-gray-400 mt-1">POS & Reseller draw from this. May go negative.</p>
+            </div>
+          )}
         </div>
         <div>
           <div className="flex items-center justify-between mb-1">
@@ -838,18 +821,19 @@ function ProductModal({ product, stores, onClose, onSaved }) {
             <p className="text-xs text-gray-400">No variants — this item sells as a single option.</p>
           ) : (
             <div className="space-y-2">
-              <div className="hidden sm:grid grid-cols-[1fr_1fr_120px_28px] gap-2 text-[11px] text-gray-400 px-0.5">
-                <span>Variant name</span><span>SKU (optional)</span><span>Price (optional)</span><span />
+              <div className="hidden sm:grid grid-cols-[1fr_1fr_110px_90px_28px] gap-2 text-[11px] text-gray-400 px-0.5">
+                <span>Variant name</span><span>SKU (optional)</span><span>Price (optional)</span><span>Stock</span><span />
               </div>
               {variants.map((v, i) => (
-                <div key={i} className="grid grid-cols-[1fr_1fr_120px_28px] gap-2 items-center">
+                <div key={i} className="grid grid-cols-[1fr_1fr_110px_90px_28px] gap-2 items-center">
                   <Input value={v.name} onChange={(e) => setVariant(i, 'name', e.target.value)} placeholder="e.g. Small / Red" />
                   <Input value={v.sku} onChange={(e) => setVariant(i, 'sku', e.target.value)} placeholder="SKU" />
                   <Input type="number" min="0" step="0.01" value={v.price} onChange={(e) => setVariant(i, 'price', e.target.value)} placeholder="store price" />
+                  <Input type="number" step="1" value={v.stock} onChange={(e) => setVariant(i, 'stock', e.target.value)} placeholder="0" />
                   <button type="button" onClick={() => removeVariant(i)} className="text-red-500 hover:text-red-600 text-sm">✕</button>
                 </div>
               ))}
-              <p className="text-[11px] text-gray-400">Leave price blank to use the item's per-store price above.</p>
+              <p className="text-[11px] text-gray-400">Leave price blank to use the item's per-store price above. <b>Stock</b> is the quantity POS & Reseller draw from (per size/variant).</p>
             </div>
           )}
         </div>
@@ -932,12 +916,13 @@ function Products({ products, stores, reload }) {
                 <th className="px-4 py-3 font-semibold whitespace-nowrap">Category</th>
                 <th className="px-4 py-3 font-semibold whitespace-nowrap">UOM</th>
                 <th className="px-4 py-3 font-semibold whitespace-nowrap">Status</th>
+                <th className="px-4 py-3 font-semibold whitespace-nowrap text-right">Stock</th>
                 {activeStores.map((s) => <th key={s.id} className="px-4 py-3 font-semibold whitespace-nowrap text-right">{s.name}</th>)}
                 <th className="px-2 py-3" />
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
-              {shown.length === 0 && <tr><td colSpan={6 + activeStores.length} className="text-center text-gray-400 py-10">No items{products.length ? ' match your filters' : ' yet'}.</td></tr>}
+              {shown.length === 0 && <tr><td colSpan={7 + activeStores.length} className="text-center text-gray-400 py-10">No items{products.length ? ' match your filters' : ' yet'}.</td></tr>}
               {shown.map((p) => (
                 <tr key={p.id} className="hover:bg-cloud">
                   <td className="px-4 py-3 font-mono text-xs text-gray-500 whitespace-nowrap">{p.sku || '—'}</td>
@@ -949,6 +934,9 @@ function Products({ products, stores, reload }) {
                   <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{p.category || '—'}</td>
                   <td className="px-4 py-3 text-gray-500">{p.uom}</td>
                   <td className="px-4 py-3"><StatusBadge status={p.status} /></td>
+                  <td className="px-4 py-3 text-right whitespace-nowrap">
+                    {(() => { const n = productStock(p); return n == null ? <span className="text-gray-300">—</span> : <StockPill n={n} />; })()}
+                  </td>
                   {activeStores.map((s) => (
                     <td key={s.id} className="px-4 py-3 text-right whitespace-nowrap">{p.prices[s.id] != null ? <span className="font-semibold text-navy">{peso(p.prices[s.id])}</span> : <span className="text-gray-300">—</span>}</td>
                   ))}

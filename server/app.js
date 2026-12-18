@@ -856,14 +856,15 @@ async function resolveResellerItems(rawItems) {
     const discount = Math.max(0, Number(it.discount) || 0);
     let description = (it.description || '').toString().trim() || null;
     const product_id = it.product_id ? Number(it.product_id) : null;
+    const variant_id = it.variant_id ? Number(it.variant_id) : null;
     const size = (it.size || '').toString().trim() || null;
-    // Stock connection removed: reseller lines never touch inventory stock.
-    // The product link is kept only to default the line's description.
+    // Not tied to the Inventory module; product/variant link drives the product's
+    // own manual stock and defaults the line description.
     if (product_id && !description) {
       const prod = await get('SELECT name FROM store_products WHERE id = ?', [product_id]);
       if (prod) description = `${prod.name}${size ? ` — ${size}` : ''}`;
     }
-    out.push({ description, product_id, inventory_item_id: null, size, quantity, unit_price, discount,
+    out.push({ description, product_id, variant_id, inventory_item_id: null, size, quantity, unit_price, discount,
                line_total: Math.max(0, quantity * unit_price - discount) });
   }
   return out.filter((it) => it.description || it.quantity || it.unit_price);
@@ -896,9 +897,9 @@ async function writeResellerItems(client, orderId, items) {
   await client.query('DELETE FROM reseller_order_items WHERE order_id = $1', [orderId]);
   for (const it of items) {
     await client.query(
-      `INSERT INTO reseller_order_items (order_id, description, quantity, unit_price, discount, line_total, product_id, size, inventory_item_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-      [orderId, it.description, it.quantity, it.unit_price, it.discount, it.line_total, it.product_id || null, it.size || null, it.inventory_item_id || null]
+      `INSERT INTO reseller_order_items (order_id, description, quantity, unit_price, discount, line_total, product_id, size, inventory_item_id, variant_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [orderId, it.description, it.quantity, it.unit_price, it.discount, it.line_total, it.product_id || null, it.size || null, it.inventory_item_id || null, it.variant_id || null]
     );
   }
 }
@@ -945,7 +946,7 @@ async function getResellerOrderFull(id) {
   if (!o) return null;
   o.items = await query(`
     SELECT id, description, quantity, unit_price::float AS unit_price, discount::float AS discount, line_total::float AS line_total,
-           product_id, size, inventory_item_id
+           product_id, size, inventory_item_id, variant_id
     FROM reseller_order_items WHERE order_id = ? ORDER BY id
   `, [id]);
   o.payments = await query(`
@@ -1039,10 +1040,6 @@ app.post('/api/reseller-orders', auth, wrap(async (req, res) => {
   if (!reseller_id) return res.status(400).json({ error: 'Reseller is required' });
   const norm = await normalizeResellerOrder(req.body);
   const finalStatus = RESELLER_ORDER_STATUSES.includes(status) ? status : 'pending';
-  // A non-cancelled order holds (deducts) uniform stock.
-  const deductions = diffDeductions({}, deductionSet(norm.items, finalStatus !== 'cancelled')).out;
-  const stockErr = await assertStockFor(deductions);
-  if (stockErr) return res.status(409).json({ error: stockErr });
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -1053,7 +1050,8 @@ app.post('/api/reseller-orders', auth, wrap(async (req, res) => {
         norm.delivery_charge, discount_note || null, finalStatus, notes || null]);
     const orderId = ins.rows[0].id;
     if (norm.items.length) await writeResellerItems(client, orderId, norm.items);
-    await writeStockTxns(client, deductions, 'out', `Reseller order #${orderId}`, req.user.id);
+    // A non-cancelled order draws down each product's own manual stock.
+    await applyStoreStock(client, storeStockSet(norm.items, finalStatus !== 'cancelled'), -1);
     await client.query('COMMIT');
     res.status(201).json(await getResellerOrderFull(orderId));
   } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
@@ -1083,14 +1081,12 @@ app.put('/api/reseller-orders/:id', auth, wrap(async (req, res) => {
     delivery_charge = 'delivery_charge' in req.body ? Number(req.body.delivery_charge) || 0 : existing.delivery_charge;
   }
 
-  // Reconcile uniform stock: compare what the order held before vs. after this edit.
-  const oldItems = await query('SELECT inventory_item_id, size, quantity FROM reseller_order_items WHERE order_id = ?', [req.params.id]);
+  // Reconcile manual stock: compare what the order held before vs. after this edit.
+  const oldItems = await query('SELECT product_id, variant_id, quantity FROM reseller_order_items WHERE order_id = ?', [req.params.id]);
   const newItems = rewriteItems ? items : oldItems;
-  const oldM = deductionSet(oldItems, existing.status !== 'cancelled');
-  const newM = deductionSet(newItems, status !== 'cancelled');
-  const { out, inn } = diffDeductions(oldM, newM);
-  const stockErr = await assertStockFor(out);
-  if (stockErr) return res.status(409).json({ error: stockErr });
+  const oldM = storeStockSet(oldItems, existing.status !== 'cancelled');
+  const newM = storeStockSet(newItems, status !== 'cancelled');
+  const { dec, inc } = diffStoreStock(oldM, newM);
 
   const client = await pool.connect();
   try {
@@ -1101,8 +1097,8 @@ app.put('/api/reseller-orders/:id', auth, wrap(async (req, res) => {
     `, [reseller_id, order_date || null, description || null, Number(quantity) || 0, Number(total_amount) || 0,
         Number(order_discount) || 0, Number(delivery_charge) || 0, discount_note || null, status, notes || null, req.params.id]);
     if (rewriteItems) await writeResellerItems(client, req.params.id, items);
-    await writeStockTxns(client, out, 'out', `Reseller order #${req.params.id} (edit)`, req.user.id);
-    await writeStockTxns(client, inn, 'in', `Reseller order #${req.params.id} (edit)`, req.user.id);
+    await applyStoreStock(client, dec, -1);
+    await applyStoreStock(client, inc, +1);
     await client.query('COMMIT');
     res.json(await getResellerOrderFull(req.params.id));
   } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
@@ -1111,12 +1107,12 @@ app.put('/api/reseller-orders/:id', auth, wrap(async (req, res) => {
 app.delete('/api/reseller-orders/:id', auth, admin, wrap(async (req, res) => {
   const existing = await get('SELECT * FROM reseller_orders WHERE id = ?', [req.params.id]);
   if (!existing) return res.status(404).json({ error: 'Order not found' });
-  const items = await query('SELECT inventory_item_id, size, quantity FROM reseller_order_items WHERE order_id = ?', [req.params.id]);
-  const restore = diffDeductions(deductionSet(items, existing.status !== 'cancelled'), {}).inn;
+  const items = await query('SELECT product_id, variant_id, quantity FROM reseller_order_items WHERE order_id = ?', [req.params.id]);
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    await writeStockTxns(client, restore, 'in', `Reseller order #${req.params.id} (deleted)`, req.user.id);
+    // Give back the stock this order was holding (if it wasn't cancelled).
+    await applyStoreStock(client, storeStockSet(items, existing.status !== 'cancelled'), +1);
     await client.query('DELETE FROM reseller_orders WHERE id = $1', [req.params.id]); // cascades to items + payments
     await client.query('COMMIT');
     res.json({ ok: true });
@@ -2672,28 +2668,59 @@ async function writeStockTxns(client, moves, type, note, userId) {
   }
 }
 
+// ---- Manual POS/Reseller stock (self-contained, not the Inventory module) ----
+// A line draws on its variant's stock when it has one, else the product's stock.
+// Keys are "v<variantId>" / "p<productId>". Counts may go negative (no block).
+function storeStockSet(items, active = true) {
+  const m = {};
+  if (!active) return m;
+  for (const it of items || []) {
+    const qty = Math.round(Number(it.qty ?? it.quantity) || 0);
+    if (!qty) continue;
+    const key = it.variant_id ? `v${it.variant_id}` : (it.product_id ? `p${it.product_id}` : null);
+    if (!key) continue;
+    m[key] = (m[key] || 0) + qty;
+  }
+  return m;
+}
+// Apply a store-stock map: sign -1 deducts (a sale), +1 restores (a reversal).
+async function applyStoreStock(client, map, sign) {
+  for (const [key, qty] of Object.entries(map || {})) {
+    if (!qty) continue;
+    const delta = sign * qty;
+    if (key[0] === 'v') await client.query('UPDATE store_product_variants SET stock = COALESCE(stock,0) + $1 WHERE id = $2', [delta, Number(key.slice(1))]);
+    else await client.query('UPDATE store_products SET stock = COALESCE(stock,0) + $1 WHERE id = $2', [delta, Number(key.slice(1))]);
+  }
+}
+// Net change old→new: { dec } to deduct more, { inc } to give back.
+function diffStoreStock(oldM, newM) {
+  const keys = new Set([...Object.keys(oldM || {}), ...Object.keys(newM || {})]);
+  const dec = {}, inc = {};
+  for (const k of keys) {
+    const d = (newM[k] || 0) - (oldM[k] || 0);
+    if (d > 0) dec[k] = d; else if (d < 0) inc[k] = -d;
+  }
+  return { dec, inc };
+}
+
 app.get('/api/store/products', auth, wrap(async (req, res) => {
   const products = await query('SELECT * FROM store_products ORDER BY name');
   const priceRows = await query('SELECT product_id, store_id, price::float AS price FROM store_prices');
-  const variantRows = await query('SELECT id, product_id, name, sku, price::float AS price FROM store_product_variants ORDER BY id');
+  const variantRows = await query('SELECT id, product_id, name, sku, price::float AS price, COALESCE(stock,0)::int AS stock FROM store_product_variants ORDER BY id');
   const byProduct = {};
   priceRows.forEach((r) => { (byProduct[r.product_id] = byProduct[r.product_id] || {})[r.store_id] = r.price; });
   const variantsByProduct = {};
   variantRows.forEach((v) => { (variantsByProduct[v.product_id] = variantsByProduct[v.product_id] || []).push(v); });
-  const sellable = await sellableItemsById();
   const invItems = await inventoryItemsById();
-  const stockByItem = await uniformStockByItem();
-  const pendingByItem = await uniformPendingByItem();
   res.json(products.map((p) => {
-    const item = p.inventory_item_id ? sellable[p.inventory_item_id] : null;
     const linked = p.inventory_item_id ? invItems[p.inventory_item_id] : null;
     return {
       ...p,
+      on_hand: Number(p.stock) || 0,           // product-level manual stock (used when no variants)
       prices: byProduct[p.id] || {},
       variants: variantsByProduct[p.id] || [],
-      uniform: uniformDescriptor(item, stockByItem, pendingByItem),
-      // Display-only link (name + photo); POS no longer reads inventory stock.
-      stock: linked ? { inventory_item_id: linked.id, item_name: linked.name, image_url: linked.image_url || null } : null,
+      // Display-only link (name + photo) to an inventory item; carries no stock.
+      inv_link: linked ? { inventory_item_id: linked.id, item_name: linked.name, image_url: linked.image_url || null } : null,
     };
   }));
 }));
@@ -2726,12 +2753,13 @@ async function saveVariants(productId, variants) {
   }
   for (const v of clean) {
     const price = v.price === '' || v.price === null || v.price === undefined ? null : Number(v.price);
+    const stock = Math.round(Number(v.stock) || 0);
     if (v.id) {
-      await run('UPDATE store_product_variants SET name=?, sku=?, price=? WHERE id=? AND product_id=?',
-        [v.name.trim(), v.sku || null, price, Number(v.id), productId]);
+      await run('UPDATE store_product_variants SET name=?, sku=?, price=?, stock=? WHERE id=? AND product_id=?',
+        [v.name.trim(), v.sku || null, price, stock, Number(v.id), productId]);
     } else {
-      await run('INSERT INTO store_product_variants (product_id, name, sku, price) VALUES (?, ?, ?, ?)',
-        [productId, v.name.trim(), v.sku || null, price]);
+      await run('INSERT INTO store_product_variants (product_id, name, sku, price, stock) VALUES (?, ?, ?, ?, ?)',
+        [productId, v.name.trim(), v.sku || null, price, stock]);
     }
   }
 }
@@ -2755,9 +2783,9 @@ app.post('/api/store/products', auth, admin, wrap(async (req, res) => {
   let pub;
   try { pub = publicFields(req.body); } catch (e) { return res.status(e.status || 400).json({ error: e.message }); }
   const r = await run(`
-    INSERT INTO store_products (sku, name, category, description, uom, status, inventory_item_id, public_orderable)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
-  `, [sku || null, name.trim(), category || null, description || null, uom || 'pcs', status === 'inactive' ? 'inactive' : 'active', pub.inventory_item_id, pub.public_orderable]);
+    INSERT INTO store_products (sku, name, category, description, uom, status, inventory_item_id, public_orderable, stock)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
+  `, [sku || null, name.trim(), category || null, description || null, uom || 'pcs', status === 'inactive' ? 'inactive' : 'active', pub.inventory_item_id, pub.public_orderable, Math.round(Number(req.body.stock) || 0)]);
   await savePrices(r.rows[0].id, prices);
   await saveVariants(r.rows[0].id, variants);
   res.status(201).json({ id: r.rows[0].id });
@@ -2769,8 +2797,8 @@ app.put('/api/store/products/:id', auth, admin, wrap(async (req, res) => {
   let pub;
   try { pub = publicFields(req.body); } catch (e) { return res.status(e.status || 400).json({ error: e.message }); }
   await run(`
-    UPDATE store_products SET sku=?, name=?, category=?, description=?, uom=?, status=?, inventory_item_id=?, public_orderable=? WHERE id=?
-  `, [sku || null, name.trim(), category || null, description || null, uom || 'pcs', status === 'inactive' ? 'inactive' : 'active', pub.inventory_item_id, pub.public_orderable, req.params.id]);
+    UPDATE store_products SET sku=?, name=?, category=?, description=?, uom=?, status=?, inventory_item_id=?, public_orderable=?, stock=? WHERE id=?
+  `, [sku || null, name.trim(), category || null, description || null, uom || 'pcs', status === 'inactive' ? 'inactive' : 'active', pub.inventory_item_id, pub.public_orderable, Math.round(Number(req.body.stock) || 0), req.params.id]);
   await savePrices(req.params.id, prices);
   await saveVariants(req.params.id, variants);
   res.json({ ok: true });
@@ -2859,6 +2887,8 @@ app.post('/api/store/sales', auth, wrap(async (req, res) => {
         [saleId, l.product_id, l.variant_id, l.name, l.sku, l.qty, l.unit_price, l.discount, l.line_total, l.size, l.inventory_item_id]
       );
     }
+    // Draw down the product's own manual stock (may go negative — no block).
+    await applyStoreStock(client, storeStockSet(lines), -1);
     await client.query('COMMIT');
     res.status(201).json({ id: saleId, subtotal, discount: discountTotal, total });
   } catch (e) {
@@ -2949,8 +2979,16 @@ app.put('/api/store/sales/:id', auth, admin, wrap(async (req, res) => {
 app.delete('/api/store/sales/:id', auth, admin, wrap(async (req, res) => {
   const sale = await get('SELECT id, total FROM store_sales WHERE id = ?', [req.params.id]);
   if (!sale) return res.status(404).json({ error: 'Sale not found' });
-  await run('DELETE FROM store_sale_items WHERE sale_id = ?', [req.params.id]);
-  await run('DELETE FROM store_sales WHERE id = ?', [req.params.id]);
+  // Give the sold stock back to each product/variant, then delete the sale.
+  const stockLines = await query('SELECT product_id, variant_id, qty FROM store_sale_items WHERE sale_id = ?', [req.params.id]);
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('DELETE FROM store_sale_items WHERE sale_id = $1', [req.params.id]);
+    await client.query('DELETE FROM store_sales WHERE id = $1', [req.params.id]);
+    await applyStoreStock(client, storeStockSet(stockLines), +1);
+    await client.query('COMMIT');
+  } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
   req._activityLogged = true;
   await logActivity(req.user.id, 'POS sale deleted', `Sale #${req.params.id} — total ${sale.total}`);
   res.json({ ok: true });

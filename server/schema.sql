@@ -557,3 +557,10 @@ CREATE INDEX IF NOT EXISTS idx_inventory_form_items_form ON inventory_form_items
 
 -- Warehouse / storage location of an inventory item (e.g. "Rack A3, Bin 12").
 ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS warehouse_location TEXT;
+
+-- Manual POS/Reseller stock (self-contained, independent of the Inventory module).
+-- Per-variant stock when a product has variants; product-level `stock` otherwise.
+-- Shared by POS sales and Reseller orders; sales may drive it negative (no block).
+ALTER TABLE store_products ADD COLUMN IF NOT EXISTS stock INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE store_product_variants ADD COLUMN IF NOT EXISTS stock INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE reseller_order_items ADD COLUMN IF NOT EXISTS variant_id INTEGER;
