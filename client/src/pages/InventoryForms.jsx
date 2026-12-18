@@ -47,6 +47,7 @@ function FormModal({ form, type, items, onClose, onSaved }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const setH = (k, v) => setHead((f) => ({ ...f, [k]: v }));
+  const toFloor = ['pos', 'reseller'].includes((head.committee || '').trim().toLowerCase());
 
   const itemById = useMemo(() => Object.fromEntries(items.map((i) => [String(i.id), i])), [items]);
   const addLine = () => setLines((l) => [...l, { item_id: '', size: '', qty: 1, notes: '' }]);
@@ -83,10 +84,18 @@ function FormModal({ form, type, items, onClose, onSaved }) {
           {meta.icon} A <b>{meta.label}</b> {meta.verb} once an admin approves it. Nothing moves while it's pending.
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <Field label="Committee / Department"><Input value={head.committee} onChange={(e) => setH('committee', e.target.value)} placeholder="e.g. Chorale, Records" /></Field>
+          <Field label="Committee / Department">
+            <Input list="dept-options" value={head.committee} onChange={(e) => setH('committee', e.target.value)} placeholder="e.g. Chorale, Records" />
+            <datalist id="dept-options"><option value="POS" /><option value="Reseller" /></datalist>
+          </Field>
           <Field label="Requested by (person)"><Input value={head.requested_by} onChange={(e) => setH('requested_by', e.target.value)} placeholder="Name" /></Field>
           <Field label="Date"><Input type="date" value={head.form_date} onChange={(e) => setH('form_date', e.target.value)} /></Field>
         </div>
+        {toFloor && (
+          <div className="text-xs text-navy bg-gold/10 border border-gold/30 rounded-lg px-3 py-2">
+            🛒 Department is <b>{head.committee.trim()}</b> — on approval, each approved {ftype === 'return' ? 'returned item will be pulled back OUT of' : 'item will be added INTO'} the POS &amp; Reseller sales stock (matched to the linked store product &amp; size). Approval is blocked if any item isn't linked to a store product.
+          </div>
+        )}
         <Field label="Purpose"><Input value={head.purpose} onChange={(e) => setH('purpose', e.target.value)} placeholder={ftype === 'return' ? 'Reason for return' : 'What the items are for'} /></Field>
 
         {/* Line items */}
@@ -207,6 +216,11 @@ function DetailModal({ id, canManage, canApprove, onClose, onChanged, onEdit }) 
             <div><span className="text-gray-400">Requested by:</span> <b>{f.requested_by || '—'}</b></div>
             <div className="col-span-2"><span className="text-gray-400">Purpose:</span> <b>{f.purpose || '—'}</b></div>
           </div>
+          {['pos', 'reseller'].includes((f.committee || '').trim().toLowerCase()) && (
+            <div className="no-print text-xs text-navy bg-gold/10 border border-gold/30 rounded-lg px-3 py-2 mb-3">
+              🛒 {f.status === 'pending' ? 'On approval, these items' : f.status === 'approved' ? 'These items were' : 'These items would be'} {f.form_type === 'return' ? 'pulled back OUT of' : 'added INTO'} the <b>{f.committee.trim()}</b> sales stock, matched to the linked store product &amp; size.
+            </div>
+          )}
 
           <table className="w-full text-sm border border-gray-200">
             <thead className="bg-cloud text-left">

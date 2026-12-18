@@ -2365,6 +2365,36 @@ async function loadForm(id) {
   return { ...f, form_number: formNumber(f), items };
 }
 
+// A form whose department is POS or Reseller also moves the POS/Reseller
+// (store) sales stock on approval.
+function isFloorDept(committee) {
+  const d = (committee || '').trim().toLowerCase();
+  return d === 'pos' || d === 'reseller';
+}
+// Map inventory-form lines to store-stock targets (keyed v<id>/p<id>), via each
+// store product's `inventory_item_id` link and size→variant match.
+// Returns { map, errors }; errors are human-readable (block approval when any).
+async function resolveStoreTargets(items) {
+  const map = {}; const errors = [];
+  for (const it of items) {
+    const label = `${it.item_name || 'item'}${it.size ? ` (size ${it.size})` : ''}`;
+    const prods = await query('SELECT id, name FROM store_products WHERE inventory_item_id = ?', [it.item_id]);
+    if (prods.length === 0) { errors.push(`${label}: no POS/Reseller product is linked to this inventory item`); continue; }
+    if (prods.length > 1) { errors.push(`${label}: ${prods.length} store products link to it — link exactly one`); continue; }
+    const prod = prods[0];
+    const variants = await query('SELECT id, name FROM store_product_variants WHERE product_id = ?', [prod.id]);
+    if (variants.length) {
+      const want = canonSize(it.size);
+      const v = want ? variants.find((x) => canonSize(x.name) === want) : null;
+      if (!v) { errors.push(`${label}: "${prod.name}" has no variant matching this size`); continue; }
+      map[`v${v.id}`] = (map[`v${v.id}`] || 0) + it.qty;
+    } else {
+      map[`p${prod.id}`] = (map[`p${prod.id}`] || 0) + it.qty;
+    }
+  }
+  return { map, errors };
+}
+
 // List (newest first) with filters: type, status.
 app.get('/api/inventory/forms', auth, wrap(async (req, res) => {
   const { type, status } = req.query;
@@ -2477,6 +2507,15 @@ app.post('/api/inventory/forms/:id/approve', auth, admin, wrap(async (req, res) 
       }
     }
   }
+  // POS/Reseller department → also move the store sales stock. Request adds to
+  // the floor (+), return pulls it back (−). Block if any line can't be mapped.
+  const toFloor = isFloorDept(f.committee);
+  let floorMap = null;
+  if (toFloor) {
+    const { map, errors } = await resolveStoreTargets(f.items);
+    if (errors.length) return res.status(409).json({ error: `Can't route to ${f.committee.trim()} stock:\n• ${errors.join('\n• ')}` });
+    floorMap = map;
+  }
   const note = (req.body?.decided_note || '').toString().trim() || null;
   const client = await pool.connect();
   try {
@@ -2486,10 +2525,11 @@ app.post('/api/inventory/forms/:id/approve', auth, admin, wrap(async (req, res) 
     await writeStockTxns(client,
       f.items.map((it) => ({ inventory_item_id: it.item_id, size: it.size, qty: it.qty })),
       isRequest ? 'out' : 'in', `${isRequest ? 'Request' : 'Return'} ${f.form_number}`, req.user.id);
+    if (floorMap) await applyStoreStock(client, floorMap, isRequest ? +1 : -1);
     await client.query('COMMIT');
   } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
   req._activityLogged = true;
-  await logActivity(req.user.id, `Inventory ${isRequest ? 'request' : 'return'} approved`, `${f.form_number} · ${f.items.length} line(s)`);
+  await logActivity(req.user.id, `Inventory ${isRequest ? 'request' : 'return'} approved`, `${f.form_number} · ${f.items.length} line(s)${toFloor ? ` · → ${f.committee.trim()} stock` : ''}`);
   res.json(await loadForm(f.id));
 }));
 
@@ -2517,6 +2557,11 @@ app.delete('/api/inventory/forms/:id', auth, admin, wrap(async (req, res) => {
       await writeStockTxns(client,
         f.items.map((it) => ({ inventory_item_id: it.item_id, size: it.size, qty: it.qty })),
         isRequest ? 'in' : 'out', `Reversal — deleted ${f.form_number}`, req.user.id);
+      // Undo any POS/Reseller stock this form had moved (best-effort on delete).
+      if (isFloorDept(f.committee)) {
+        const { map } = await resolveStoreTargets(f.items);
+        await applyStoreStock(client, map, isRequest ? -1 : +1);
+      }
     }
     await client.query('DELETE FROM inventory_form_items WHERE form_id = $1', [f.id]);
     await client.query('DELETE FROM inventory_forms WHERE id = $1', [f.id]);
