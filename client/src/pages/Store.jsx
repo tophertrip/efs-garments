@@ -337,9 +337,7 @@ function VariantPicker({ product: p, storeId, onPickVariant, onPickUniformSize, 
   return (
     <Modal title={p.stock?.item_name || p.name} onClose={onClose}>
       <div className="space-y-3">
-        <p className="text-xs text-gray-500">
-          {p.stock ? 'Live stock shown per size — tap to add.' : 'Tap a size to add. (Made to order — no stock limit.)'}
-        </p>
+        <p className="text-xs text-gray-500">Tap a size to add.</p>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
           {uniformSizes
             ? uniformSizes.map(([sz, q]) => (
