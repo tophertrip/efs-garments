@@ -139,6 +139,13 @@ function superadmin(req, res, next) {
   next();
 }
 
+// HR guard — the employee directory holds salaries + government IDs, so the whole
+// module is restricted to admin/superadmin and the dedicated HR role.
+function hrAccess(req, res, next) {
+  if (isAdminRole(req.user?.role) || req.user?.role === 'hr') return next();
+  return res.status(403).json({ error: 'HR access only' });
+}
+
 // Upsert a key/value app setting.
 async function writeSetting(key, value) {
   const row = await get('SELECT key FROM app_settings WHERE key = ?', [key]);
@@ -227,7 +234,8 @@ app.use((req, res, next) => {
 
 // Default per-role tab visibility (used until an admin customizes it).
 const DEFAULT_TAB_PERMS = {
-  admin: ['dashboard', 'projects', 'calendar', 'customers', 'reports', 'payments', 'finance', 'inventory', 'store', 'tasks'],
+  admin: ['dashboard', 'projects', 'calendar', 'customers', 'reports', 'payments', 'finance', 'inventory', 'store', 'employees', 'tasks'],
+  hr: ['employees', 'calendar', 'tasks'],
   marketing: ['dashboard', 'projects', 'calendar', 'customers', 'tasks'],
   finance: ['projects', 'calendar', 'customers', 'reports', 'payments', 'finance', 'tasks'],
   purchasing: ['calendar', 'inventory', 'tasks'],
@@ -3040,6 +3048,91 @@ app.delete('/api/store/sales/:id', auth, admin, wrap(async (req, res) => {
 }));
 
 // ---------------------------------------------------------------------------
+// HR — Employee directory / 201 file.
+// Holds salaries + government IDs, so the whole module is admin/superadmin/hr.
+// ---------------------------------------------------------------------------
+const EMPLOYEE_FIELDS = [
+  'employee_code', 'first_name', 'middle_name', 'last_name', 'suffix', 'photo_url',
+  'position', 'department', 'employment_type', 'date_hired', 'date_regularized', 'date_separated',
+  'status', 'pay_type', 'rate', 'sss_no', 'philhealth_no', 'pagibig_no', 'tin',
+  'birthdate', 'gender', 'civil_status', 'mobile', 'email', 'address', 'region', 'province', 'city', 'barangay',
+  'emergency_name', 'emergency_relation', 'emergency_contact', 'notes',
+];
+const EMP_DATE_FIELDS = new Set(['date_hired', 'date_regularized', 'date_separated', 'birthdate']);
+
+// Normalize an incoming employee body into the full column set (full-field upsert).
+function cleanEmployee(body) {
+  const out = {};
+  for (const f of EMPLOYEE_FIELDS) {
+    let v = (f in body) ? body[f] : null;
+    if (f === 'rate') { out[f] = (v === '' || v == null) ? null : (Number.isFinite(Number(v)) ? Number(v) : null); continue; }
+    if (EMP_DATE_FIELDS.has(f)) { out[f] = v || null; continue; }
+    v = (v == null ? '' : String(v)).trim();
+    out[f] = v || null;
+  }
+  out.status = ['active', 'inactive', 'separated'].includes(out.status) ? out.status : 'active';
+  return out;
+}
+function employeeOut(e) {
+  if (!e) return e;
+  const mid = e.middle_name ? ` ${e.middle_name.trim()[0]}.` : '';
+  const suf = e.suffix ? ` ${e.suffix}` : '';
+  return {
+    ...e,
+    rate: e.rate == null ? null : Number(e.rate),
+    full_name: `${e.first_name || ''}${mid} ${e.last_name || ''}${suf}`.replace(/\s+/g, ' ').trim(),
+    list_name: `${e.last_name || ''}, ${e.first_name || ''}${mid}${suf}`.replace(/\s+/g, ' ').trim(),
+  };
+}
+
+app.get('/api/employees', auth, hrAccess, wrap(async (req, res) => {
+  const rows = await query('SELECT * FROM employees ORDER BY status <> \'active\', last_name, first_name');
+  res.json(rows.map(employeeOut));
+}));
+
+app.get('/api/employees/:id', auth, hrAccess, wrap(async (req, res) => {
+  const e = await get('SELECT * FROM employees WHERE id = ?', [req.params.id]);
+  if (!e) return res.status(404).json({ error: 'Employee not found' });
+  res.json(employeeOut(e));
+}));
+
+app.post('/api/employees', auth, hrAccess, wrap(async (req, res) => {
+  const e = cleanEmployee(req.body || {});
+  if (!e.first_name || !e.last_name) return res.status(400).json({ error: 'First name and last name are required.' });
+  const cols = EMPLOYEE_FIELDS;
+  const qmarks = cols.map(() => '?').join(', ');
+  const r = await run(
+    `INSERT INTO employees (${cols.join(', ')}, created_by) VALUES (${qmarks}, ?) RETURNING *`,
+    [...cols.map((c) => e[c]), req.user.id]
+  );
+  await logActivity(req.user.id, 'Employee added', `${e.first_name} ${e.last_name}`);
+  res.status(201).json(employeeOut(r.rows[0]));
+}));
+
+app.put('/api/employees/:id', auth, hrAccess, wrap(async (req, res) => {
+  const existing = await get('SELECT id FROM employees WHERE id = ?', [req.params.id]);
+  if (!existing) return res.status(404).json({ error: 'Employee not found' });
+  const e = cleanEmployee(req.body || {});
+  if (!e.first_name || !e.last_name) return res.status(400).json({ error: 'First name and last name are required.' });
+  const cols = EMPLOYEE_FIELDS;
+  await run(
+    `UPDATE employees SET ${cols.map((c) => `${c}=?`).join(', ')}, updated_at=now() WHERE id=?`,
+    [...cols.map((c) => e[c]), req.params.id]
+  );
+  await logActivity(req.user.id, 'Employee updated', `${e.first_name} ${e.last_name}`);
+  res.json(employeeOut(await get('SELECT * FROM employees WHERE id = ?', [req.params.id])));
+}));
+
+// Delete is destructive master-data removal → admin only. HR can set status=separated instead.
+app.delete('/api/employees/:id', auth, admin, wrap(async (req, res) => {
+  const e = await get('SELECT first_name, last_name FROM employees WHERE id = ?', [req.params.id]);
+  if (!e) return res.status(404).json({ error: 'Employee not found' });
+  await run('DELETE FROM employees WHERE id = ?', [req.params.id]);
+  await logActivity(req.user.id, 'Employee deleted', `${e.first_name} ${e.last_name}`);
+  res.json({ ok: true });
+}));
+
+// ---------------------------------------------------------------------------
 // Full-database backup / restore / reset (admin only).
 // Backup is a JSON snapshot of every table; restore replaces all data with a
 // snapshot; reset clears operational data but keeps user accounts + settings.
@@ -3050,14 +3143,14 @@ const BACKUP_TABLES = [
   'users', 'customers', 'categories', 'ph_areas', 'projects', 'project_items', 'project_comments',
   'project_logs', 'tasks', 'payments', 'expenses', 'inventory_items', 'inventory_txns',
   'stores', 'store_products', 'store_product_variants', 'store_prices', 'store_sales', 'store_sale_items',
-  'activity_log', 'app_settings',
+  'employees', 'activity_log', 'app_settings',
 ];
 // Tables whose id sequence must be re-synced after a restore.
 const SERIAL_TABLES = [
   'users', 'customers', 'categories', 'ph_areas', 'projects', 'project_items', 'project_comments',
   'project_logs', 'tasks', 'payments', 'expenses', 'inventory_items', 'inventory_txns',
   'stores', 'store_products', 'store_product_variants', 'store_prices', 'store_sales', 'store_sale_items',
-  'activity_log',
+  'employees', 'activity_log',
 ];
 // Operational data cleared by a reset (reverse dependency order). Users,
 // app_settings and categories are intentionally preserved so login + role

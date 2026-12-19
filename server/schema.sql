@@ -564,3 +564,46 @@ ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS warehouse_location TEXT;
 ALTER TABLE store_products ADD COLUMN IF NOT EXISTS stock INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE store_product_variants ADD COLUMN IF NOT EXISTS stock INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE reseller_order_items ADD COLUMN IF NOT EXISTS variant_id INTEGER;
+
+-- HR: Employee directory / 201 file. Sensitive (salaries + gov IDs); the whole
+-- /api/employees module is gated to admin/superadmin/hr.
+CREATE TABLE IF NOT EXISTS employees (
+  id SERIAL PRIMARY KEY,
+  employee_code TEXT,
+  first_name TEXT NOT NULL,
+  middle_name TEXT,
+  last_name TEXT NOT NULL,
+  suffix TEXT,
+  photo_url TEXT,
+  position TEXT,
+  department TEXT,
+  employment_type TEXT,            -- regular, probationary, contractual, project, piece_rate, seasonal
+  date_hired DATE,
+  date_regularized DATE,
+  date_separated DATE,
+  status TEXT NOT NULL DEFAULT 'active',   -- active, inactive, separated
+  pay_type TEXT,                   -- monthly, semi_monthly, daily, hourly, piece_rate
+  rate NUMERIC,                    -- amount, meaning depends on pay_type
+  sss_no TEXT,
+  philhealth_no TEXT,
+  pagibig_no TEXT,
+  tin TEXT,
+  birthdate DATE,
+  gender TEXT,
+  civil_status TEXT,
+  mobile TEXT,
+  email TEXT,
+  address TEXT,
+  region TEXT,
+  province TEXT,
+  city TEXT,
+  barangay TEXT,
+  emergency_name TEXT,
+  emergency_relation TEXT,
+  emergency_contact TEXT,
+  notes TEXT,
+  created_by INTEGER REFERENCES users(id),
+  created_at TIMESTAMPTZ DEFAULT now(),
+  updated_at TIMESTAMPTZ DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_employees_status ON employees(status);

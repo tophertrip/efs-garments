@@ -7,8 +7,9 @@ const isAdminRole = (role) => ADMIN_ROLES.includes(role);
 
 // Fallback per-role tab visibility (mirrors the backend defaults).
 const DEFAULTS = {
-  superadmin: ['dashboard', 'projects', 'calendar', 'customers', 'reports', 'payments', 'finance', 'inventory', 'store', 'tasks'],
-  admin: ['dashboard', 'projects', 'calendar', 'customers', 'reports', 'payments', 'finance', 'inventory', 'store', 'tasks'],
+  superadmin: ['dashboard', 'projects', 'calendar', 'customers', 'reports', 'payments', 'finance', 'inventory', 'store', 'employees', 'tasks'],
+  admin: ['dashboard', 'projects', 'calendar', 'customers', 'reports', 'payments', 'finance', 'inventory', 'store', 'employees', 'tasks'],
+  hr: ['employees', 'calendar', 'tasks'],
   marketing: ['dashboard', 'projects', 'calendar', 'customers', 'tasks'],
   finance: ['projects', 'calendar', 'customers', 'reports', 'payments', 'finance', 'tasks'],
   purchasing: ['calendar', 'inventory', 'tasks'],

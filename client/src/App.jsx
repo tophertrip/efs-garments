@@ -21,6 +21,7 @@ import Finance from './pages/Finance';
 import Inventory from './pages/Inventory';
 import Store from './pages/Store';
 import Resellers from './pages/Resellers';
+import Employees from './pages/Employees';
 import PublicOrder from './pages/PublicOrder';
 import OnlineOrders from './pages/OnlineOrders';
 
@@ -64,6 +65,7 @@ export default function App() {
       <Route path="/inventory" element={<Protected tab="inventory"><Inventory /></Protected>} />
       <Route path="/store" element={<Protected tab="store"><Store /></Protected>} />
       <Route path="/resellers" element={<Protected tab="resellers"><Resellers /></Protected>} />
+      <Route path="/employees" element={<Protected tab="employees"><Employees /></Protected>} />
       <Route path="/online-orders" element={<Protected adminOnly><OnlineOrders /></Protected>} />
       <Route path="/tasks" element={<Protected tab="tasks"><Tasks /></Protected>} />
       <Route path="/users" element={<Protected superadminOnly><UserManagement /></Protected>} />

@@ -39,8 +39,30 @@ export const TABS = [
   { key: 'inventory', label: 'Inventory', icon: '📦', to: '/inventory' },
   { key: 'store',     label: 'Point of Sale', icon: '🛒', to: '/store' },
   { key: 'resellers', label: 'Resellers', icon: '🤝', to: '/resellers' },
+  { key: 'employees', label: 'Employees', icon: '🧑‍🏭', to: '/employees' },
   { key: 'tasks',     label: 'Tasks',     icon: '🔔', to: '/tasks' },
 ];
+
+// HR — employee directory / 201 enums.
+export const EMPLOYMENT_TYPES = [
+  { key: 'regular', label: 'Regular' },
+  { key: 'probationary', label: 'Probationary' },
+  { key: 'contractual', label: 'Contractual' },
+  { key: 'project', label: 'Project-based' },
+  { key: 'piece_rate', label: 'Piece-rate' },
+  { key: 'seasonal', label: 'Seasonal' },
+];
+export const EMPLOYMENT_TYPE_LABEL = Object.fromEntries(EMPLOYMENT_TYPES.map((t) => [t.key, t.label]));
+export const PAY_TYPES = [
+  { key: 'monthly', label: 'Monthly' },
+  { key: 'semi_monthly', label: 'Semi-monthly' },
+  { key: 'daily', label: 'Daily' },
+  { key: 'hourly', label: 'Hourly' },
+  { key: 'piece_rate', label: 'Per piece' },
+];
+export const PAY_TYPE_LABEL = Object.fromEntries(PAY_TYPES.map((t) => [t.key, t.label]));
+export const EMPLOYEE_STATUSES = ['active', 'inactive', 'separated'];
+export const CIVIL_STATUSES = ['Single', 'Married', 'Widowed', 'Separated', 'Divorced'];
 
 // Inventory.
 export const SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL', '5XL'];
@@ -118,6 +140,7 @@ export const CATEGORY_MAP = Object.fromEntries(CATEGORIES.map((c) => [c.key, c.l
 export const ROLE_LABELS = {
   superadmin: 'Superadmin',
   admin: 'Admin',
+  hr: 'HR',
   purchasing: 'Purchasing',
   printing: 'Printing',
   cutting_sewing: 'Cutting & Sewing',
