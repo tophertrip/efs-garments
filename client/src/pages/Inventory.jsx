@@ -431,6 +431,7 @@ export default function Inventory() {
   const hasUnsorted = isRawGroup && inGroup.some(isUnknownCat);
   const shown = !cat ? inGroup : cat === '__unsorted' ? inGroup.filter(isUnknownCat) : inGroup.filter((i) => i.category === cat);
   const lineCount = (l) => items.filter((i) => (l === '__none' ? !i.product_line : i.product_line === l)).length;
+  const anyLine = items.some((i) => i.product_line); // hide the Lineup bar when nothing is tagged
   const showSizes = !!activeGroup.sizes; // sizes only matter on the Uniforms tab
   const cellCls = (stock, threshold) => (stock <= threshold ? 'text-red-600 font-bold' : 'text-gray-800');
 
@@ -486,7 +487,10 @@ export default function Inventory() {
         <LowStockCard items={items} showLink={false} limit={8} />
       </div>
 
-      {/* Product-line (business lineup) filter */}
+      {/* Product-line (business lineup) filter — only shown while the optional
+          lineup tag is actually in use (finished goods are organised by category
+          now, so this stays hidden unless something is tagged). */}
+      {anyLine && (
       <div className="flex flex-wrap items-center gap-2 mb-3 print:hidden">
         <span className="text-xs font-semibold text-gray-400 uppercase tracking-wide mr-1">Lineup</span>
         {[{ k: '', label: 'All lines' }, ...PRODUCT_LINES.map((l) => ({ k: l, label: l })), { k: '__none', label: 'Unassigned' }].map((o) => (
@@ -496,6 +500,7 @@ export default function Inventory() {
           </button>
         ))}
       </div>
+      )}
 
       {/* Top-level group tabs */}
       <div className="flex gap-2 mb-3 border-b border-gray-200">

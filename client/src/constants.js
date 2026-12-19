@@ -92,7 +92,9 @@ const RAW_CATEGORIES = [
   'Accessories', 'Fabric', 'Printing Materials', 'Embroidery Materials',
   'Packaging Materials', 'Office Materials', 'Maintenance / Tools',
 ];
-const UNIFORM_CATEGORIES = ['Uniforms', 'Plain Uniforms'];
+// Finished-goods categories ARE the business lineups (2026 restructure). All
+// size-tracked. The old product_line tag is retired for finished goods.
+const UNIFORM_CATEGORIES = ['MCGI Cares Uniforms', 'Committee Uniforms', "RTW's", 'Samples'];
 export const INVENTORY_CATEGORIES = [...RAW_CATEGORIES, ...UNIFORM_CATEGORIES];
 
 // Product lines (business lineups) — orthogonal to category/group. A finished
