@@ -86,18 +86,24 @@ export function canonSize(name) {
   const k = String(name).toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
   return SIZE_ALIASES[k] || SIZE_ALIASES[k.replace(/\s+/g, '')] || k;
 }
-export const INVENTORY_CATEGORIES = ['Raw Materials', 'Accessories', 'Packaging', 'Office Supplies', 'Uniforms', 'Plain Uniforms'];
+// Raw-material categories (2027 restructure). Finished goods stay in the
+// Uniforms group; the business lineup is carried by PRODUCT_LINES below.
+const RAW_CATEGORIES = [
+  'Accessories', 'Fabric', 'Printing Materials', 'Embroidery Materials',
+  'Packaging Materials', 'Office Materials', 'Maintenance / Tools',
+];
+const UNIFORM_CATEGORIES = ['Uniforms', 'Plain Uniforms'];
+export const INVENTORY_CATEGORIES = [...RAW_CATEGORIES, ...UNIFORM_CATEGORIES];
 
 // Product lines (business lineups) — orthogonal to category/group. A finished
-// good belongs to a line; raw materials can stay Unassigned (shared). Add new
-// lines here (e.g. future RTW ready-to-wear products sold in their own lineup).
-export const PRODUCT_LINES = ['MCGI Cares', 'Committee Uniforms', 'RTW'];
+// good belongs to a line; raw materials can stay Unassigned (shared).
+export const PRODUCT_LINES = ['MCGI Cares Uniform', 'Committee Uniforms', "RTW's", 'Samples'];
 
 // Inventory is organised into two top-level groups (tabs). Each groups several
 // categories; the item list + category chips are scoped to the active group.
 export const INVENTORY_GROUPS = [
-  { key: 'raw', label: 'Raw Materials', icon: '🧵', sizes: false, categories: ['Raw Materials', 'Accessories', 'Packaging', 'Office Supplies'] },
-  { key: 'uniforms', label: 'Uniforms', icon: '👕', sizes: true, categories: ['Uniforms', 'Plain Uniforms'] },
+  { key: 'raw', label: 'Raw Materials', icon: '🧵', sizes: false, categories: RAW_CATEGORIES },
+  { key: 'uniforms', label: 'Uniforms', icon: '👕', sizes: true, categories: UNIFORM_CATEGORIES },
 ];
 // Categories that track stock by size (only the Uniforms group).
 export const SIZED_CATEGORIES = INVENTORY_GROUPS.filter((g) => g.sizes).flatMap((g) => g.categories);

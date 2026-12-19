@@ -30,6 +30,12 @@ function ItemModal({ item, defaultCategory, onClose, onSaved }) {
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
 
   const sized = SIZED_CATEGORIES.includes(form.category); // only Uniforms track sizes
+  // Keep an item's existing (possibly legacy) category / line selectable so a
+  // 2026 item isn't silently reset when it's opened after the restructure.
+  const legacyCat = !!form.category && !INVENTORY_CATEGORIES.includes(form.category);
+  const catOptions = legacyCat ? [form.category, ...INVENTORY_CATEGORIES] : INVENTORY_CATEGORIES;
+  const legacyLine = !!form.product_line && !PRODUCT_LINES.includes(form.product_line);
+  const lineOptions = legacyLine ? [form.product_line, ...PRODUCT_LINES] : PRODUCT_LINES;
 
   async function submit(e) {
     e.preventDefault();
@@ -50,7 +56,7 @@ function ItemModal({ item, defaultCategory, onClose, onSaved }) {
         <div className="grid grid-cols-2 gap-3">
           <Field label="Category" required>
             <Select value={form.category} onChange={(e) => set('category', e.target.value)}>
-              {INVENTORY_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+              {catOptions.map((c) => <option key={c} value={c}>{c}{legacyCat && c === form.category ? ' (old — re-pick)' : ''}</option>)}
             </Select>
           </Field>
           <Field label="Unit"><Input value={form.unit} onChange={(e) => set('unit', e.target.value)} placeholder="pcs, rolls, spools…" /></Field>
@@ -58,7 +64,7 @@ function ItemModal({ item, defaultCategory, onClose, onSaved }) {
         <Field label="Product line">
           <Select value={form.product_line} onChange={(e) => set('product_line', e.target.value)}>
             <option value="">— Unassigned (shared) —</option>
-            {PRODUCT_LINES.map((l) => <option key={l} value={l}>{l}</option>)}
+            {lineOptions.map((l) => <option key={l} value={l}>{l}{legacyLine && l === form.product_line ? ' (old — re-pick)' : ''}</option>)}
           </Select>
           <p className="text-[11px] text-gray-400 mt-1">Which business lineup this item belongs to. Leave Unassigned for shared raw materials.</p>
         </Field>
@@ -413,9 +419,17 @@ export default function Inventory() {
 
   const activeGroup = INVENTORY_GROUPS.find((g) => g.key === group) || INVENTORY_GROUPS[0];
   const lineMatch = (i) => (!line ? true : line === '__none' ? !i.product_line : i.product_line === line);
-  const groupCount = (g) => items.filter((i) => g.categories.includes(i.category) && lineMatch(i)).length;
-  const inGroup = items.filter((i) => activeGroup.categories.includes(i.category) && lineMatch(i));
-  const shown = cat ? inGroup.filter((i) => i.category === cat) : inGroup;
+  // After the 2026 restructure an item may still sit on an old category that no
+  // group lists. Catch those under the Raw Materials tab as "Unsorted" so they
+  // stay reachable to re-categorise (the chip empties as items are reassigned).
+  const KNOWN_CATS = INVENTORY_GROUPS.flatMap((g) => g.categories);
+  const isUnknownCat = (i) => !KNOWN_CATS.includes(i.category);
+  const isRawGroup = activeGroup.key === 'raw';
+  const belongsToGroup = (g, i) => g.categories.includes(i.category) || (g.key === 'raw' && !KNOWN_CATS.includes(i.category));
+  const groupCount = (g) => items.filter((i) => belongsToGroup(g, i) && lineMatch(i)).length;
+  const inGroup = items.filter((i) => belongsToGroup(activeGroup, i) && lineMatch(i));
+  const hasUnsorted = isRawGroup && inGroup.some(isUnknownCat);
+  const shown = !cat ? inGroup : cat === '__unsorted' ? inGroup.filter(isUnknownCat) : inGroup.filter((i) => i.category === cat);
   const lineCount = (l) => items.filter((i) => (l === '__none' ? !i.product_line : i.product_line === l)).length;
   const showSizes = !!activeGroup.sizes; // sizes only matter on the Uniforms tab
   const cellCls = (stock, threshold) => (stock <= threshold ? 'text-red-600 font-bold' : 'text-gray-800');
@@ -501,6 +515,12 @@ export default function Inventory() {
             {c || `All ${activeGroup.label}`}
           </button>
         ))}
+        {hasUnsorted && (
+          <button onClick={() => setCat('__unsorted')}
+            className={`text-xs font-semibold px-3 py-1.5 rounded-full border transition ${cat === '__unsorted' ? 'bg-amber-500 text-white border-amber-500' : 'bg-amber-50 text-amber-700 border-amber-300 hover:border-amber-500'}`}>
+            ⚠ Unsorted ({inGroup.filter(isUnknownCat).length})
+          </button>
+        )}
       </div>
 
       {/* Summary table */}
