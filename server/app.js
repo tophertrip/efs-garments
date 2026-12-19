@@ -1058,8 +1058,8 @@ app.post('/api/reseller-orders', auth, wrap(async (req, res) => {
         norm.delivery_charge, discount_note || null, finalStatus, notes || null]);
     const orderId = ins.rows[0].id;
     if (norm.items.length) await writeResellerItems(client, orderId, norm.items);
-    // A non-cancelled order draws down each product's own manual stock.
-    await applyStoreStock(client, storeStockSet(norm.items, finalStatus !== 'cancelled'), -1);
+    // A non-cancelled order draws down Reseller stock.
+    await applyStoreStock(client, storeStockSet(norm.items, finalStatus !== 'cancelled'), -1, 'reseller');
     await client.query('COMMIT');
     res.status(201).json(await getResellerOrderFull(orderId));
   } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
@@ -1105,8 +1105,8 @@ app.put('/api/reseller-orders/:id', auth, wrap(async (req, res) => {
     `, [reseller_id, order_date || null, description || null, Number(quantity) || 0, Number(total_amount) || 0,
         Number(order_discount) || 0, Number(delivery_charge) || 0, discount_note || null, status, notes || null, req.params.id]);
     if (rewriteItems) await writeResellerItems(client, req.params.id, items);
-    await applyStoreStock(client, dec, -1);
-    await applyStoreStock(client, inc, +1);
+    await applyStoreStock(client, dec, -1, 'reseller');
+    await applyStoreStock(client, inc, +1, 'reseller');
     await client.query('COMMIT');
     res.json(await getResellerOrderFull(req.params.id));
   } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
@@ -1119,8 +1119,8 @@ app.delete('/api/reseller-orders/:id', auth, admin, wrap(async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    // Give back the stock this order was holding (if it wasn't cancelled).
-    await applyStoreStock(client, storeStockSet(items, existing.status !== 'cancelled'), +1);
+    // Give back the Reseller stock this order was holding (if it wasn't cancelled).
+    await applyStoreStock(client, storeStockSet(items, existing.status !== 'cancelled'), +1, 'reseller');
     await client.query('DELETE FROM reseller_orders WHERE id = $1', [req.params.id]); // cascades to items + payments
     await client.query('COMMIT');
     res.json({ ok: true });
@@ -2533,7 +2533,7 @@ app.post('/api/inventory/forms/:id/approve', auth, admin, wrap(async (req, res) 
     await writeStockTxns(client,
       f.items.map((it) => ({ inventory_item_id: it.item_id, size: it.size, qty: it.qty })),
       isRequest ? 'out' : 'in', `${isRequest ? 'Request' : 'Return'} ${f.form_number}`, req.user.id);
-    if (floorMap) await applyStoreStock(client, floorMap, isRequest ? +1 : -1);
+    if (floorMap) await applyStoreStock(client, floorMap, isRequest ? +1 : -1, channelOf(f.committee));
     await client.query('COMMIT');
   } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
   req._activityLogged = true;
@@ -2568,7 +2568,7 @@ app.delete('/api/inventory/forms/:id', auth, admin, wrap(async (req, res) => {
       // Undo any POS/Reseller stock this form had moved (best-effort on delete).
       if (isFloorDept(f.committee)) {
         const { map } = await resolveStoreTargets(f.items);
-        await applyStoreStock(client, map, isRequest ? -1 : +1);
+        await applyStoreStock(client, map, isRequest ? -1 : +1, channelOf(f.committee));
       }
     }
     await client.query('DELETE FROM inventory_form_items WHERE form_id = $1', [f.id]);
@@ -2736,13 +2736,23 @@ function storeStockSet(items, active = true) {
   }
   return m;
 }
-// Apply a store-stock map: sign -1 deducts (a sale), +1 restores (a reversal).
-async function applyStoreStock(client, map, sign) {
+// Which physical column a channel maps to (whitelist — safe to interpolate).
+const STOCK_COL = { pos: 'pos_stock', reseller: 'reseller_stock' };
+// 'pos' | 'reseller' | null for an inventory-form department string.
+function channelOf(committee) {
+  const d = (committee || '').trim().toLowerCase();
+  return d === 'pos' ? 'pos' : d === 'reseller' ? 'reseller' : null;
+}
+// Apply a store-stock map to ONE channel's column: sign -1 deducts (a sale),
+// +1 restores (a reversal). Counts may go negative (no block).
+async function applyStoreStock(client, map, sign, channel) {
+  const col = STOCK_COL[channel];
+  if (!col) return;
   for (const [key, qty] of Object.entries(map || {})) {
     if (!qty) continue;
     const delta = sign * qty;
-    if (key[0] === 'v') await client.query('UPDATE store_product_variants SET stock = COALESCE(stock,0) + $1 WHERE id = $2', [delta, Number(key.slice(1))]);
-    else await client.query('UPDATE store_products SET stock = COALESCE(stock,0) + $1 WHERE id = $2', [delta, Number(key.slice(1))]);
+    if (key[0] === 'v') await client.query(`UPDATE store_product_variants SET ${col} = COALESCE(${col},0) + $1 WHERE id = $2`, [delta, Number(key.slice(1))]);
+    else await client.query(`UPDATE store_products SET ${col} = COALESCE(${col},0) + $1 WHERE id = $2`, [delta, Number(key.slice(1))]);
   }
 }
 // Net change old→new: { dec } to deduct more, { inc } to give back.
@@ -2759,7 +2769,7 @@ function diffStoreStock(oldM, newM) {
 app.get('/api/store/products', auth, wrap(async (req, res) => {
   const products = await query('SELECT * FROM store_products ORDER BY name');
   const priceRows = await query('SELECT product_id, store_id, price::float AS price FROM store_prices');
-  const variantRows = await query('SELECT id, product_id, name, sku, price::float AS price, COALESCE(stock,0)::int AS stock FROM store_product_variants ORDER BY id');
+  const variantRows = await query('SELECT id, product_id, name, sku, price::float AS price, COALESCE(pos_stock,0)::int AS pos_stock, COALESCE(reseller_stock,0)::int AS reseller_stock FROM store_product_variants ORDER BY id');
   const byProduct = {};
   priceRows.forEach((r) => { (byProduct[r.product_id] = byProduct[r.product_id] || {})[r.store_id] = r.price; });
   const variantsByProduct = {};
@@ -2769,7 +2779,9 @@ app.get('/api/store/products', auth, wrap(async (req, res) => {
     const linked = p.inventory_item_id ? invItems[p.inventory_item_id] : null;
     return {
       ...p,
-      on_hand: Number(p.stock) || 0,           // product-level manual stock (used when no variants)
+      pos_on_hand: Number(p.pos_stock) || 0,            // product-level POS stock (no variants)
+      reseller_on_hand: Number(p.reseller_stock) || 0,  // product-level Reseller stock (no variants)
+      on_hand: Number(p.pos_stock) || 0,                // legacy alias → POS
       prices: byProduct[p.id] || {},
       variants: variantsByProduct[p.id] || [],
       // Display-only link (name + photo) to an inventory item; carries no stock.
@@ -2806,13 +2818,14 @@ async function saveVariants(productId, variants) {
   }
   for (const v of clean) {
     const price = v.price === '' || v.price === null || v.price === undefined ? null : Number(v.price);
-    const stock = Math.round(Number(v.stock) || 0);
+    // NOTE: stock is NOT written here — per-channel stock (pos_stock/reseller_stock)
+    // is managed only in the Stocks tabs, so editing a product never clobbers it.
     if (v.id) {
-      await run('UPDATE store_product_variants SET name=?, sku=?, price=?, stock=? WHERE id=? AND product_id=?',
-        [v.name.trim(), v.sku || null, price, stock, Number(v.id), productId]);
+      await run('UPDATE store_product_variants SET name=?, sku=?, price=? WHERE id=? AND product_id=?',
+        [v.name.trim(), v.sku || null, price, Number(v.id), productId]);
     } else {
-      await run('INSERT INTO store_product_variants (product_id, name, sku, price, stock) VALUES (?, ?, ?, ?, ?)',
-        [productId, v.name.trim(), v.sku || null, price, stock]);
+      await run('INSERT INTO store_product_variants (product_id, name, sku, price) VALUES (?, ?, ?, ?)',
+        [productId, v.name.trim(), v.sku || null, price]);
     }
   }
 }
@@ -2836,9 +2849,9 @@ app.post('/api/store/products', auth, admin, wrap(async (req, res) => {
   let pub;
   try { pub = publicFields(req.body); } catch (e) { return res.status(e.status || 400).json({ error: e.message }); }
   const r = await run(`
-    INSERT INTO store_products (sku, name, category, description, uom, status, inventory_item_id, public_orderable, stock)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
-  `, [sku || null, name.trim(), category || null, description || null, uom || 'pcs', status === 'inactive' ? 'inactive' : 'active', pub.inventory_item_id, pub.public_orderable, Math.round(Number(req.body.stock) || 0)]);
+    INSERT INTO store_products (sku, name, category, description, uom, status, inventory_item_id, public_orderable)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
+  `, [sku || null, name.trim(), category || null, description || null, uom || 'pcs', status === 'inactive' ? 'inactive' : 'active', pub.inventory_item_id, pub.public_orderable]);
   await savePrices(r.rows[0].id, prices);
   await saveVariants(r.rows[0].id, variants);
   res.status(201).json({ id: r.rows[0].id });
@@ -2850,8 +2863,8 @@ app.put('/api/store/products/:id', auth, admin, wrap(async (req, res) => {
   let pub;
   try { pub = publicFields(req.body); } catch (e) { return res.status(e.status || 400).json({ error: e.message }); }
   await run(`
-    UPDATE store_products SET sku=?, name=?, category=?, description=?, uom=?, status=?, inventory_item_id=?, public_orderable=?, stock=? WHERE id=?
-  `, [sku || null, name.trim(), category || null, description || null, uom || 'pcs', status === 'inactive' ? 'inactive' : 'active', pub.inventory_item_id, pub.public_orderable, Math.round(Number(req.body.stock) || 0), req.params.id]);
+    UPDATE store_products SET sku=?, name=?, category=?, description=?, uom=?, status=?, inventory_item_id=?, public_orderable=? WHERE id=?
+  `, [sku || null, name.trim(), category || null, description || null, uom || 'pcs', status === 'inactive' ? 'inactive' : 'active', pub.inventory_item_id, pub.public_orderable, req.params.id]);
   await savePrices(req.params.id, prices);
   await saveVariants(req.params.id, variants);
   res.json({ ok: true });
@@ -2860,6 +2873,35 @@ app.put('/api/store/products/:id', auth, admin, wrap(async (req, res) => {
 app.delete('/api/store/products/:id', auth, admin, wrap(async (req, res) => {
   await run('DELETE FROM store_prices WHERE product_id = ?', [req.params.id]);
   await run('DELETE FROM store_products WHERE id = ?', [req.params.id]);
+  res.json({ ok: true });
+}));
+
+// Set the absolute on-hand for one product/variant in one channel (pos|reseller).
+// Used by the Stocks tabs. Admins always; otherwise the user must have the
+// matching module tab (store → POS, resellers → Reseller).
+app.post('/api/store/stock', auth, wrap(async (req, res) => {
+  const channel = req.body.channel === 'reseller' ? 'reseller' : req.body.channel === 'pos' ? 'pos' : null;
+  if (!channel) return res.status(400).json({ error: 'channel must be pos or reseller' });
+  if (!isAdminRole(req.user.role)) {
+    const perms = await getPermissions();
+    const tabs = perms[req.user.role] || [];
+    const ok = channel === 'pos' ? tabs.includes('store') : tabs.includes('resellers');
+    if (!ok) return res.status(403).json({ error: 'You cannot edit this stock' });
+  }
+  const value = Math.round(Number(req.body.value));
+  if (!Number.isFinite(value)) return res.status(400).json({ error: 'A whole-number quantity is required' });
+  const col = STOCK_COL[channel];
+  const variantId = req.body.variant_id ? Number(req.body.variant_id) : null;
+  const productId = req.body.product_id ? Number(req.body.product_id) : null;
+  if (variantId) {
+    const r = await run(`UPDATE store_product_variants SET ${col} = ? WHERE id = ?`, [value, variantId]);
+    if (!r.rowCount) return res.status(404).json({ error: 'Variant not found' });
+  } else if (productId) {
+    const r = await run(`UPDATE store_products SET ${col} = ? WHERE id = ?`, [value, productId]);
+    if (!r.rowCount) return res.status(404).json({ error: 'Product not found' });
+  } else {
+    return res.status(400).json({ error: 'product_id or variant_id is required' });
+  }
   res.json({ ok: true });
 }));
 
@@ -2940,8 +2982,8 @@ app.post('/api/store/sales', auth, wrap(async (req, res) => {
         [saleId, l.product_id, l.variant_id, l.name, l.sku, l.qty, l.unit_price, l.discount, l.line_total, l.size, l.inventory_item_id]
       );
     }
-    // Draw down the product's own manual stock (may go negative — no block).
-    await applyStoreStock(client, storeStockSet(lines), -1);
+    // Draw down POS stock (may go negative — no block).
+    await applyStoreStock(client, storeStockSet(lines), -1, 'pos');
     await client.query('COMMIT');
     res.status(201).json({ id: saleId, subtotal, discount: discountTotal, total });
   } catch (e) {
@@ -3039,7 +3081,7 @@ app.delete('/api/store/sales/:id', auth, admin, wrap(async (req, res) => {
     await client.query('BEGIN');
     await client.query('DELETE FROM store_sale_items WHERE sale_id = $1', [req.params.id]);
     await client.query('DELETE FROM store_sales WHERE id = $1', [req.params.id]);
-    await applyStoreStock(client, storeStockSet(stockLines), +1);
+    await applyStoreStock(client, storeStockSet(stockLines), +1, 'pos');
     await client.query('COMMIT');
   } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
   req._activityLogged = true;

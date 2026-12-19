@@ -3,6 +3,7 @@ import { api } from '../api';
 import { useAuth } from '../auth';
 import { peso, fmtDate, PAYMENT_METHODS, PAYMENT_METHOD_LABEL } from '../constants';
 import { Card, Spinner, Button, Modal, Field, Input, Textarea, Select, Empty, ConfirmDialog , PageHeader } from '../components';
+import StockEditor from '../StockEditor';
 
 // Receipt links must point to Google Drive.
 function isDriveUrl(u) {
@@ -182,13 +183,13 @@ function OrderModal({ order, resellers, defaultResellerId, onClose, onSaved }) {
       const nm = p.inv_link?.item_name || p.name;
       const base = priceOf(p.prices);
       if (p.variants?.length) {
-        // Each variant draws on its own manual stock.
+        // Each variant draws on its own Reseller stock.
         p.variants.forEach((v) => opts.push({
-          label: `${nm} — ${v.name}${stockTag(v.stock)}`, desc: `${nm} — ${v.name}`,
+          label: `${nm} — ${v.name}${stockTag(v.reseller_stock)}`, desc: `${nm} — ${v.name}`,
           price: v.price != null ? Number(v.price) : base, product_id: p.id, variant_id: v.id, size: null,
         }));
       } else {
-        opts.push({ label: `${nm}${stockTag(p.on_hand)}`, desc: nm, price: base, product_id: p.id, variant_id: null, size: null });
+        opts.push({ label: `${nm}${stockTag(p.reseller_on_hand)}`, desc: nm, price: base, product_id: p.id, variant_id: null, size: null });
       }
     });
     return opts;
@@ -558,6 +559,7 @@ export default function Resellers() {
     { key: 'dashboard', label: '📊 Dashboard Summary' },
     { key: 'orders', label: '🧾 Orders / Payments' },
     { key: 'directory', label: '🤝 Resellers Directory' },
+    { key: 'stocks', label: '📦 Stocks' },
   ];
 
   return (
@@ -592,6 +594,8 @@ export default function Resellers() {
           onEdit={(r) => setEditReseller(r)} onDelete={(r) => setDelReseller(r)}
           onViewOrders={(r) => { setOrdReseller(String(r.id)); setTab('orders'); }} />
       )}
+
+      {tab === 'stocks' && <StockEditor channel="reseller" />}
 
       {/* Modals */}
       {(showReseller || editReseller) && (

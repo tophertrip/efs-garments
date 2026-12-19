@@ -4,6 +4,7 @@ import { peso, fmtDate, fmtDateTime, PAYMENT_METHODS, PAYMENT_METHOD_LABEL, SIZE
 import { useAuth } from '../auth';
 import { Card, Spinner, Button, Modal, Field, Input, Textarea, Select, ConfirmDialog , PageHeader } from '../components';
 import CategoryManager from '../CategoryManager';
+import StockEditor from '../StockEditor';
 
 const UOMS = ['pcs', 'box', 'pack', 'dozen', 'set', 'pair', 'kg', 'g', 'liter', 'meter', 'yard', 'roll'];
 
@@ -23,15 +24,15 @@ function StatusBadge({ status }) {
 // Display name — for inventory-linked products, show the inventory item's name
 // (e.g. "MCGI Cares Blue Collar Honeycomb") instead of the POS product name.
 function dispName(p) { return p.inv_link?.item_name || p.name; }
-// Manual store stock (independent of the Inventory module). Per-variant when a
-// product has variants; product-level `on_hand` otherwise. May be negative.
-function variantStock(v) { return v?.stock == null ? null : Number(v.stock); }
+// POS stock (independent of the Inventory module; separate from Reseller stock).
+// Per-variant when a product has variants; product-level otherwise. May go negative.
+function variantStock(v) { return v?.pos_stock == null ? null : Number(v.pos_stock); }
 function productStock(p) {
   if (p.variants?.length) {
-    const nums = p.variants.map((v) => v.stock).filter((x) => x != null).map(Number);
+    const nums = p.variants.map((v) => v.pos_stock).filter((x) => x != null).map(Number);
     return nums.length ? nums.reduce((a, b) => a + b, 0) : 0;
   }
-  return p.on_hand == null ? null : Number(p.on_hand);
+  return p.pos_on_hand == null ? null : Number(p.pos_on_hand);
 }
 // Small coloured stock pill (allows negative counts).
 function StockPill({ n, className = '' }) {
@@ -746,11 +747,10 @@ function ProductModal({ product, stores, onClose, onSaved }) {
     sku: product?.sku || '', name: product?.name || '', category: product?.category || '',
     description: product?.description || '', uom: product?.uom || 'pcs', status: product?.status || 'active',
     price: initialPrice,
-    stock: product?.on_hand ?? '',
     inventory_item_id: product?.inventory_item_id || '',
     public_orderable: !!product?.public_orderable,
   }));
-  const [variants, setVariants] = useState(() => (product?.variants || []).map((v) => ({ id: v.id, name: v.name, sku: v.sku || '', price: v.price ?? '', stock: v.stock ?? '' })));
+  const [variants, setVariants] = useState(() => (product?.variants || []).map((v) => ({ id: v.id, name: v.name, sku: v.sku || '', price: v.price ?? '' })));
   const [invItems, setInvItems] = useState([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -758,7 +758,7 @@ function ProductModal({ product, stores, onClose, onSaved }) {
   useEffect(() => { api.get('/inventory/items').then(setInvItems).catch(() => {}); }, []);
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
   const setVariant = (i, k, v) => setVariants((vs) => vs.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
-  const addVariant = () => setVariants((vs) => [...vs, { name: '', sku: '', price: '', stock: '' }]);
+  const addVariant = () => setVariants((vs) => [...vs, { name: '', sku: '', price: '' }]);
   const removeVariant = (i) => setVariants((vs) => vs.filter((_, j) => j !== i));
 
   async function submit(e) {
@@ -775,8 +775,7 @@ function ProductModal({ product, stores, onClose, onSaved }) {
       const { price, ...rest } = form;
       const body = {
         ...rest, prices, inventory_item_id: form.inventory_item_id || null,
-        stock: form.stock === '' || form.stock == null ? 0 : Math.round(Number(form.stock)) || 0,
-        variants: variants.map((v) => ({ ...v, stock: v.stock === '' || v.stock == null ? 0 : Math.round(Number(v.stock)) || 0 })),
+        variants,
       };
       if (editing) await api.put(`/store/products/${product.id}`, body);
       else await api.post('/store/products', body);
@@ -804,13 +803,10 @@ function ProductModal({ product, stores, onClose, onSaved }) {
             <Input type="number" min="0" step="0.01" value={form.price ?? ''} onChange={(e) => set('price', e.target.value)} placeholder="₱0.00" />
             <p className="text-[11px] text-gray-400 mt-1">Applies to every store{stores.length > 1 ? ` (${stores.length} stores)` : ''}.</p>
           </div>
-          {variants.length === 0 && (
-            <div>
-              <div className="text-xs font-semibold text-gray-500 mb-1">Stock on hand</div>
-              <Input type="number" step="1" value={form.stock ?? ''} onChange={(e) => set('stock', e.target.value)} placeholder="0" />
-              <p className="text-[11px] text-gray-400 mt-1">POS & Reseller draw from this. May go negative.</p>
-            </div>
-          )}
+          <div>
+            <div className="text-xs font-semibold text-gray-500 mb-1">Stock on hand</div>
+            <div className="text-xs text-gray-500 bg-cloud/60 rounded-lg px-3 py-2">Set POS & Reseller stock in the <b className="text-navy">📦 Stocks</b> tab (each channel is tracked separately).</div>
+          </div>
         </div>
         <div>
           <div className="flex items-center justify-between mb-1">
@@ -821,19 +817,18 @@ function ProductModal({ product, stores, onClose, onSaved }) {
             <p className="text-xs text-gray-400">No variants — this item sells as a single option.</p>
           ) : (
             <div className="space-y-2">
-              <div className="hidden sm:grid grid-cols-[1fr_1fr_110px_90px_28px] gap-2 text-[11px] text-gray-400 px-0.5">
-                <span>Variant name</span><span>SKU (optional)</span><span>Price (optional)</span><span>Stock</span><span />
+              <div className="hidden sm:grid grid-cols-[1fr_1fr_110px_28px] gap-2 text-[11px] text-gray-400 px-0.5">
+                <span>Variant name</span><span>SKU (optional)</span><span>Price (optional)</span><span />
               </div>
               {variants.map((v, i) => (
-                <div key={i} className="grid grid-cols-[1fr_1fr_110px_90px_28px] gap-2 items-center">
+                <div key={i} className="grid grid-cols-[1fr_1fr_110px_28px] gap-2 items-center">
                   <Input value={v.name} onChange={(e) => setVariant(i, 'name', e.target.value)} placeholder="e.g. Small / Red" />
                   <Input value={v.sku} onChange={(e) => setVariant(i, 'sku', e.target.value)} placeholder="SKU" />
                   <Input type="number" min="0" step="0.01" value={v.price} onChange={(e) => setVariant(i, 'price', e.target.value)} placeholder="store price" />
-                  <Input type="number" step="1" value={v.stock} onChange={(e) => setVariant(i, 'stock', e.target.value)} placeholder="0" />
                   <button type="button" onClick={() => removeVariant(i)} className="text-red-500 hover:text-red-600 text-sm">✕</button>
                 </div>
               ))}
-              <p className="text-[11px] text-gray-400">Leave price blank to use the item's per-store price above. <b>Stock</b> is the quantity POS & Reseller draw from (per size/variant).</p>
+              <p className="text-[11px] text-gray-400">Leave price blank to use the item's per-store price above. Set each variant's stock in the <b>📦 Stocks</b> tab (POS &amp; Reseller tracked separately).</p>
             </div>
           )}
         </div>
@@ -993,8 +988,9 @@ export default function Store() {
   const TABS = [
     { key: 'pos', label: '🛒 POS' },
     { key: 'sales', label: '📊 Sales' },
+    { key: 'stocks', label: '📦 Stocks' },
   ];
-  if (isAdmin) TABS.push({ key: 'products', label: '📦 Products' });
+  if (isAdmin) TABS.push({ key: 'products', label: '🗂 Products' });
 
   return (
     <div>
@@ -1011,6 +1007,7 @@ export default function Store() {
 
       {tab === 'pos' && <POS stores={stores} products={products} onSold={() => setSalesKey((k) => k + 1)} />}
       {tab === 'sales' && <SalesReport stores={stores} refreshKey={salesKey} />}
+      {tab === 'stocks' && <StockEditor channel="pos" />}
       {tab === 'products' && isAdmin && <Products products={products} stores={stores} reload={reload} />}
     </div>
   );

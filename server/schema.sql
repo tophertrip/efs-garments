@@ -565,6 +565,15 @@ ALTER TABLE store_products ADD COLUMN IF NOT EXISTS stock INTEGER NOT NULL DEFAU
 ALTER TABLE store_product_variants ADD COLUMN IF NOT EXISTS stock INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE reseller_order_items ADD COLUMN IF NOT EXISTS variant_id INTEGER;
 
+-- Separate POS vs Reseller stock: each channel keeps its own on-hand per product
+-- /variant. POS sales draw on *_pos_stock; Reseller orders draw on *_reseller_stock;
+-- an inventory-form routed to POS/Reseller moves the matching channel. The old
+-- shared `stock` column is retired (left in place; pos_stock was seeded from it).
+ALTER TABLE store_products ADD COLUMN IF NOT EXISTS pos_stock INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE store_products ADD COLUMN IF NOT EXISTS reseller_stock INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE store_product_variants ADD COLUMN IF NOT EXISTS pos_stock INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE store_product_variants ADD COLUMN IF NOT EXISTS reseller_stock INTEGER NOT NULL DEFAULT 0;
+
 -- HR: Employee directory / 201 file. Sensitive (salaries + gov IDs); the whole
 -- /api/employees module is gated to admin/superadmin/hr.
 CREATE TABLE IF NOT EXISTS employees (
